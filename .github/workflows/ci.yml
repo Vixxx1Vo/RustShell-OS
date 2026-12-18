@@ -81,9 +81,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             bc bison build-essential flex gcc make musl-tools \
-            libelf-dev libncurses-dev libssl-dev pkg-config \
+            clang llvm lld libclang-dev libelf-dev libncurses-dev libssl-dev pkg-config \
             kmod perl python3 rsync cpio xz-utils zstd \
             grub-common grub-pc-bin xorriso mtools qemu-system-x86
+          cargo install bindgen-cli --locked
       - name: Download Alpine x86_64 minirootfs
         run: |
           curl --fail --location --retry 3 \
