@@ -156,6 +156,7 @@ fn print_usage() {
     eprintln!("  repo-guard detect");
     eprintln!("  repo-guard check [repositories-file]");
     eprintln!("  repo-guard apk <apk arguments...>");
+    eprintln!("  repo-guard pacman <pacman arguments...>  (x86_64 only)");
     eprintln!();
     eprintln!("Set {REPOSITORIES_ENV} to use a non-default repositories file.");
 }
@@ -190,6 +191,24 @@ fn run_apk(arguments: &[std::ffi::OsString], arch: AlpineArch, repositories: &Pa
         Ok(status) => ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8),
         Err(error) => {
             eprintln!("repo-guard: cannot execute apk: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_pacman(arguments: &[std::ffi::OsString], arch: AlpineArch) -> ExitCode {
+    if arch != AlpineArch::X86_64 {
+        eprintln!("repo-guard: pacman is supported only on x86_64; use apk on x86");
+        return ExitCode::from(2);
+    }
+    if arguments.is_empty() {
+        print_usage();
+        return ExitCode::from(2);
+    }
+    match Command::new("pacman").args(arguments).status() {
+        Ok(status) => ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8),
+        Err(error) => {
+            eprintln!("repo-guard: cannot execute pacman: {error}");
             ExitCode::FAILURE
         }
     }
@@ -238,6 +257,10 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+        }
+        "pacman" => {
+            let pacman_arguments: Vec<_> = arguments.collect();
+            run_pacman(&pacman_arguments, arch)
         }
         "apk" => {
             let path = repositories_file();
