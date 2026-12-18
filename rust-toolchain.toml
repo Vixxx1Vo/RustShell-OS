@@ -1,0 +1,5 @@
+[toolchain]
+channel = "stable"
+profile = "minimal"
+components = ["rust-src", "rustfmt", "clippy"]
+targets = ["x86_64-unknown-linux-musl", "i686-unknown-linux-musl"]
