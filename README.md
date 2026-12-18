@@ -2,7 +2,7 @@
 
 RustShell-Os is a console-first Linux distribution foundation. Project-owned system utilities and build orchestration are written in Rust. It uses an unmodified upstream Linux kernel from the official kernel.org stable Git repository, Alpine Linux userspace, and supports 32-bit x86 and x86_64.
 
-**Status:** the repository contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, and a Rust-native initramfs/ISO builder. The image builder expects the complete upstream Linux source tree to exist locally at `kernel/linux`. `cargo xtask vendor-kernel` is a one-time import command that downloads the latest stable kernel.org source archive and replaces the submodule checkout with a normal directory. Commit that populated directory to Git: after it is committed, cloning RustShell-OS provides the kernel source directly and image builds do not contact kernel.org. Kernel compilation and full ISO/QEMU boot validation still need to be run; do not treat the image pipeline as verified until those tests pass.
+**Status:** the repository contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, and a Rust-native initramfs/ISO builder. The complete upstream Linux 7.3.9 source tree is now vendored directly in `kernel/linux` as ordinary repository files (not a Git submodule). The image builder reads this local tree. `cargo xtask vendor-kernel` remains available for an intentional future source refresh. Cloning RustShell-OS now provides the kernel source directly and image builds do not contact kernel.org. Kernel compilation and full ISO/QEMU boot validation still need to be run; do not treat the image pipeline as verified until those tests pass.
 
 ## Design
 
