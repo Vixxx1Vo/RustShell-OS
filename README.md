@@ -90,11 +90,20 @@ Required host tools: `tar`, `grub-mkrescue`, `xorriso`; QEMU is required for the
 
 GitHub Actions workflow `.github/workflows/image.yml` builds both x86 and x86_64 images from Alpine 3.25.1, boots each under QEMU, and uploads ISO artifacts when the smoke test passes. Artifacts are retained for 14 days.
 
-## Python easter egg
+## Hardware initialization
 
-`easter-eggs/creator_logger.py` is the one deliberately isolated Python joke in the repository. It writes the Russian line to its log once per minute. It is not imported by the OS, PID 1, image builder, CI, or runtime. Python stays out of the actual operating-system code.
+At startup, PID 1 scans PCI and USB sysfs device entries and resolves each
+`modalias` through Alpine's `modprobe`. The kmod database
+(`modules.alias` and `modules.dep`) resolves aliases and dependency order;
+the kernel firmware loader reads firmware from `/lib/firmware`. The init
+process also attempts to load common HID/input modules, raises loopback and
+detected network links, and invokes BusyBox `udhcpc` for DHCP.
 
-Run `python3 easter-eggs/creator_logger.py` manually if you want the joke; it writes one line immediately and then once every 60 seconds. It is not a service and is not started during boot.
+This is best-effort early-userspace hardware initialization, not a replacement
+for kernel drivers or firmware. CPU support is normally built into the kernel;
+GPU and network support depends on the selected kernel's enabled drivers and
+the Alpine firmware packages installed in the root filesystem. Proprietary
+NVIDIA modules are not bundled.
 
 ## Runtime prerequisites
 
