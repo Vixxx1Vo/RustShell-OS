@@ -215,6 +215,11 @@ fn move_pid(pid: &str, group: &str) -> io::Result<()> {
     write_value(destination.join("cgroup.procs"), pid)
 }
 
+/// Place a live process into one of RustShell's managed memory classes.
+pub fn place_process(pid: u32, group: &str) -> io::Result<()> {
+    move_pid(&pid.to_string(), group)
+}
+
 fn show_group(name: &str) {
     let Ok(path) = group_path(name) else {
         return;
