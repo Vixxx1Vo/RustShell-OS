@@ -299,6 +299,18 @@ fn main() {
         }
     }
 
+    // The root-level project script is copied into the initramfs by xtask.
+    // Run it through the already-required POSIX shell; it uses only printf.
+    if let Err(error) = std::fs::create_dir_all("/var/log") {
+        eprintln!("rustshell-init: cannot create /var/log for boot message: {error}");
+    } else {
+        match Command::new("/bin/sh").arg("/boot-message.sh").status() {
+            Ok(status) if status.success() => {}
+            Ok(status) => eprintln!("rustshell-init: boot message script exited with {status}"),
+            Err(error) => eprintln!("rustshell-init: cannot run /boot-message.sh: {error}"),
+        }
+    }
+
     if let Err(error) = memory::initialize_cgroups() {
         eprintln!("rustshell-init: memory manager unavailable: {error}");
     }
