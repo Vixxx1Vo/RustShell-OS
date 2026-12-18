@@ -261,6 +261,8 @@ fn show_group(name: &str) {
         ("memory.high", "throttle-high"),
         ("memory.max", "hard-max"),
         ("memory.swap.current", "swap-current"),
+        ("memory.swap.max", "swap-max"),
+        ("memory.peak", "peak"),
     ] {
         if let Some(value) = read_value(path.join(file)) {
             println!("  {label}: {value}");
