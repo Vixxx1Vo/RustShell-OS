@@ -52,7 +52,7 @@ fn prepare_system() -> io::Result<()> {
     ] {
         if let Err(error) = mount_fs(target, filesystem, data) {
             eprintln!("rustshell-init: cannot mount {target}: {error}");
-            if target != "/tmp" {
+            if target != "/tmp" && target != "/sys/fs/cgroup" {
                 return Err(error);
             }
         }
