@@ -541,9 +541,8 @@ fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
     }
     let completion_marker = root.join("var/lib/rustshell-bootstrap-complete");
     if let Some(parent) = completion_marker.parent() {
-        fs::create_dir_all(parent).map_err(|error| {
-            format!("cannot create Arch bootstrap marker directory: {error}")
-        })?;
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create Arch bootstrap marker directory: {error}"))?;
     }
     fs::write(&completion_marker, "initialized\n")
         .map_err(|error| format!("cannot write Arch bootstrap completion marker: {error}"))?;
@@ -571,7 +570,9 @@ fn run_arch(arguments: &[std::ffi::OsString], arch: AlpineArch, force_pacman: bo
         }
     };
     if !arch_root_is_valid(&root) {
-        eprintln!("repo-guard: Arch root is not fully initialized; run repo-guard arch-bootstrap first");
+        eprintln!(
+            "repo-guard: Arch root is not fully initialized; run repo-guard arch-bootstrap first"
+        );
         return ExitCode::FAILURE;
     }
     if force_pacman {
