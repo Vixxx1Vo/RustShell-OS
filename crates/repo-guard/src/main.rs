@@ -449,7 +449,14 @@ fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
         .take()
         .ok_or_else(|| "zstd did not provide an output stream".to_owned())?;
     let extraction = Command::new("tar")
-        .args(["-x", "--numeric-owner", "-f", "-", "--strip-components=1", "-C"])
+        .args([
+            "-x",
+            "--numeric-owner",
+            "-f",
+            "-",
+            "--strip-components=1",
+            "-C",
+        ])
         .arg(&root)
         .stdin(decoder_stdout)
         .status()
