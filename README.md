@@ -9,7 +9,7 @@ RustShell-Os is a console-first Linux distribution foundation. Project-owned sys
 - Boot directly to a text virtual terminal; no desktop starts automatically.
 - Run `rustshell-init` as PID 1.
 - Launch a graphical app only on request: `run-gui <application> [arguments...]`.
-- Use Alpine `apk` on both x86 and x86_64; expose `pacman` only on x86_64 through an architecture-gated frontend.
+- Use Alpine `apk` on both x86 and x86_64. On x86_64, provision an isolated Arch Linux x86_64 root with the official Arch bootstrap and run Arch packages inside that glibc environment.
 - Keep project-owned userspace utilities and build orchestration in Rust. The upstream Linux kernel is consumed as-is, including its native C source and Kbuild Makefiles.
 - Build for `i686-unknown-linux-musl` and `x86_64-unknown-linux-musl`.
 
@@ -42,14 +42,31 @@ repo-guard apk add busybox
 
 Alpine repository entries normally end in `/main` or `/community`; apk-tools appends the architecture while retrieving package indexes. The architecture pin therefore belongs in apk's `--arch` option, not in a rewritten mirror URL.
 
-Set `RUSTSHELL_APK_REPOSITORIES` to select an alternate repositories file. Use `repo-guard apk` for Alpine package operations on both architectures. On x86_64 only, `repo-guard pacman` forwards to an installed Pacman client. Pacman must use a separately provisioned Arch-compatible root (or equivalent isolated environment): Arch packages are not Alpine APKs and must not be installed into the Alpine root filesystem. On 32-bit x86, Pacman is deliberately disabled.
+Set `RUSTSHELL_APK_REPOSITORIES` to select an alternate repositories file. Use `repo-guard apk` for Alpine package operations on both architectures. Arch compatibility is x86_64-only and uses a separate glibc-based root at `/var/lib/rustshell/arch` (override with `RUSTSHELL_ARCH_ROOT`). Arch packages are never installed into Alpine's musl rootfs. On 32-bit x86, Arch support is deliberately disabled.
 
-### `repo-guard pacman` — x86_64-only Arch package frontend
+### Arch Linux application compatibility — x86_64 only
 
-- Available only when the running kernel reports x86_64; 32-bit x86 is rejected before execution.
-- The x86_64 ISO builder installs Alpine's native `pacman` package from the Community repository.
-- Forwards arguments to the installed `pacman` executable.
-- Pacman packages belong to an Arch-compatible root filesystem, not the Alpine rootfs. The frontend does not convert packages or make glibc-based Arch binaries run natively on Alpine/musl. A dedicated Arch root/container integration is still required before Pacman can safely install Arch applications.
+The Alpine system remains the host userspace. Arch applications run in a separate official Arch Linux bootstrap root, which supplies glibc, its own `/usr`, `/etc`, package database, keyring, and Pacman configuration. This avoids installing glibc-based Arch packages into Alpine's musl filesystem.
+
+On an x86_64 installation, install the small host-side bootstrap tools and initialize the Arch root:
+
+```text
+repo-guard apk add curl zstd
+repo-guard arch-bootstrap
+repo-guard pacman -Syu
+repo-guard pacman -S firefox
+repo-guard arch /usr/bin/firefox
+```
+
+- `arch-bootstrap` downloads the official Arch x86_64 bootstrap archive, extracts it into the configured Arch root, copies the host DNS resolver configuration, initializes the Arch keyring, and installs the current `archlinux-keyring`.
+- `pacman` always runs the Arch root's Pacman, never Alpine's Pacman.
+- `arch <command> [args...]` executes a program inside the Arch root using chroot. It bind-mounts `/dev`, `/proc`, `/sys`, `/run`, and `/tmp` for device, process, and desktop-socket access, then detaches those mounts after the command exits.
+- Common Wayland/X11 and audio session environment variables are forwarded to Arch applications. GPU access uses the host's `/dev` nodes; driver compatibility still depends on the host kernel and userspace libraries.
+- This is filesystem and ABI separation, **not a security sandbox**. Arch applications run with the caller's privileges (normally root in this early live system). Do not run untrusted software.
+- The current system boots from an initramfs-based live image. The Arch root is therefore volatile and will be lost on reboot until persistent storage is implemented.
+- Arch support is disabled on 32-bit x86.
+
+The bootstrap requires network access and the host-side `curl`, `zstd`, and `tar` utilities. If bootstrap fails partway through, inspect the configured Arch root before retrying; the command refuses to overwrite a non-empty incomplete directory.
 
 ### `run-gui` — temporary graphical session
 
@@ -124,6 +141,7 @@ NVIDIA modules are not bundled.
 
 - The image builder compiles an upstream kernel.org source release with a baseline architecture defconfig plus the options required for initramfs, userspace, and device discovery. It does not carry project-owned kernel patches.
 - The initial image is a live initramfs-based system, not an installer and not a persistent disk installation.
-- No desktop environment is bundled; Cage and graphics packages must be installed into the rootfs separately if graphical sessions are desired.
+- No desktop environment is bundled; Cage and graphics packages must be installed into the Alpine rootfs separately if graphical sessions are desired.
+- Arch compatibility is available on x86_64 through an explicitly bootstrapped, volatile chroot root; it is not a hardened container and does not yet persist across reboot.
 - QEMU smoke testing only checks that PID 1 reaches its console banner. It is not a full hardware compatibility test.
 - Hardware testing, persistence/installer support, and a polished release process remain future work.
