@@ -250,7 +250,6 @@ fn ensure_directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|e| format!("cannot create {}: {e}", path.display()))
 }
 
-
 const DEFAULT_KERNEL_VERSION: &str = "7.3.9";
 
 fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
