@@ -93,7 +93,7 @@ cargo xtask test
 cargo xtask fmt
 ```
 
-Create a bootable ISO from an Alpine minirootfs archive. The image builder compiles the complete local source tree at `kernel/linux`; it does not initialize Git submodules, query kernel.org, or fetch kernel sources. To import the latest stable source once, run `cargo xtask vendor-kernel` on a connected build host, then commit the resulting `kernel/linux` directory. The import command uses `latest_stable.version` from kernel.org and the matching official source archive. `RUSTSHELL_KERNEL_VERSION` can assert that the local tree has the expected version:
+Create a bootable ISO from an Alpine minirootfs archive. The image builder compiles the complete local source tree at `kernel/linux`; it does not initialize Git submodules, query kernel.org, or fetch kernel sources. To intentionally refresh the vendored source later, run `cargo xtask vendor-kernel` on a connected build host and commit the updated `kernel/linux` directory. The import command uses `latest_stable.version` from kernel.org and the matching official source archive. `RUSTSHELL_KERNEL_VERSION` can assert that the local tree has the expected version:
 
 ```text
 cargo xtask image x86_64 alpine-minirootfs.tar.gz
@@ -110,7 +110,7 @@ For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs. By default, ev
 5. Creates a Linux `newc` initramfs, including early console device nodes.
 6. Writes a GRUB menu and invokes `grub-mkrescue` to produce a hybrid ISO.
 
-Required host tools: `curl`, `tar`, GNU `make`, an x86-capable C toolchain, kernel build dependencies (`bc`, `bison`, `flex`, OpenSSL and ELF development headers), `grub-mkrescue`, and `xorriso`; QEMU is required for the smoke test. Only the Alpine minirootfs archive must be supplied: the kernel is fetched from the official kernel.org archive and built locally without project patches. Cross-compilation can use `cross`; set `RUSTSHELL_CARGO=cross`. Set `RUSTSHELL_ALPINE_BRANCH` to override the default repository branch (`v3.25`).
+Required host tools: `curl`, `tar`, GNU `make`, an x86-capable C toolchain, kernel build dependencies (`bc`, `bison`, `flex`, OpenSSL and ELF development headers), `grub-mkrescue`, and `xorriso`; QEMU is required for the smoke test. Only the Alpine minirootfs archive must be supplied: the kernel source is already in this repository and is compiled locally without project patches. Cross-compilation can use `cross`; set `RUSTSHELL_CARGO=cross`. Set `RUSTSHELL_ALPINE_BRANCH` to override the default repository branch (`v3.25`).
 
 Clone normally with `git clone https://github.com/Vixxx1Vo/RustShell-OS.git`. The committed `kernel/linux` directory must contain the full source tree; no Git submodule or Git operation is needed to build an image. The one-time `vendor-kernel` import needs network access, curl, and tar with xz support. Actual image builds need make, a C toolchain, and the normal kernel build dependencies.\n\nThe repository currently has Rust workspace CI for both targets. Full kernel compilation, ISO production, and QEMU boot testing are not yet wired into GitHub Actions; use the `xtask` commands above on a Linux build host with the required dependencies. Runtime kernel self-updating is not implemented yet: the current image is a live initramfs without a persistent boot partition or installer. That must be added before an installed system can safely stage a new kernel, update its bootloader entry, and retain a rollback kernel.
 
