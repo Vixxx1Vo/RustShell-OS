@@ -91,7 +91,7 @@ fn collect_paths(current: &Path, rootfs_dev: &Path, output: &mut Vec<PathBuf>) -
         .collect::<Result<Vec<_>, _>>()?;
     children.sort();
     for child in children {
-        if child == rootfs_dev || child.starts_with(rootfs_dev) {
+        if child != rootfs_dev && child.starts_with(rootfs_dev) {
             continue;
         }
         output.push(child.clone());
