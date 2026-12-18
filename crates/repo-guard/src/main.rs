@@ -1,7 +1,6 @@
 use std::env;
 use std::ffi::CStr;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -165,7 +164,7 @@ fn run_apk(arguments: &[std::ffi::OsString], arch: AlpineArch, repositories: &Pa
             || value.starts_with("--repositories-file=")
             || value == "--repository"
             || value.starts_with("--repository=")
-            || value == "-X"
+            || value.starts_with("-X")
         {
             eprintln!(
                 "repo-guard: refusing option {value:?}; architecture and repository sources are controlled by repo-guard"
