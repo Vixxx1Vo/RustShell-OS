@@ -3,6 +3,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 const APP_ROOT: &str = "/sys/fs/cgroup/rustshell-apps";
@@ -35,6 +37,79 @@ fn enable_memory_controller(path: &Path) -> io::Result<()> {
         ));
     }
     write_value(path.join("cgroup.subtree_control"), "+memory")
+}
+
+fn set_background_high(percent: u64) -> io::Result<()> {
+    let total = memory_total_bytes().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "cannot determine physical RAM")
+    })?;
+    let limit = total.saturating_mul(percent) / 100;
+    write_value(
+        Path::new(APP_ROOT).join("background/memory.high"),
+        &limit.to_string(),
+    )
+}
+
+fn pressure_averages() -> Option<(f64, f64)> {
+    let data = fs::read_to_string("/proc/pressure/memory").ok()?;
+    let mut some = None;
+    let mut full = None;
+    for line in data.lines() {
+        let average = line
+            .split_whitespace()
+            .find_map(|field| field.strip_prefix("avg10="))?
+            .parse::<f64>()
+            .ok()?;
+        if line.starts_with("some ") {
+            some = Some(average);
+        } else if line.starts_with("full ") {
+            full = Some(average);
+        }
+    }
+    Some((some?, full?))
+}
+
+fn start_pressure_monitor() {
+    if !Path::new("/proc/pressure/memory").is_file() {
+        eprintln!("rustshell-init: memory PSI unavailable; adaptive background threshold disabled");
+        return;
+    }
+    if let Err(error) = thread::Builder::new()
+        .name("memory-pressure".to_owned())
+        .spawn(|| {
+            let mut last_percent = 60;
+            loop {
+                thread::sleep(Duration::from_secs(5));
+                let Some((some, full)) = pressure_averages() else {
+                    continue;
+                };
+                let percent = if full >= 5.0 || some >= 30.0 {
+                    30
+                } else if full >= 1.0 || some >= 10.0 {
+                    40
+                } else if some >= 2.0 {
+                    50
+                } else {
+                    60
+                };
+                if percent != last_percent {
+                    match set_background_high(percent) {
+                        Ok(()) => {
+                            eprintln!(
+                                "rustshell-init: memory pressure some={some:.2}% full={full:.2}%; background memory.high -> {percent}% RAM"
+                            );
+                            last_percent = percent;
+                        }
+                        Err(error) => {
+                            eprintln!("rustshell-init: cannot adjust background memory.high: {error}");
+                        }
+                    }
+                }
+            }
+        })
+    {
+        eprintln!("rustshell-init: cannot start memory pressure monitor: {error}");
+    }
 }
 
 fn set_group_limits() -> io::Result<()> {
@@ -82,6 +157,7 @@ pub fn initialize_cgroups() -> io::Result<()> {
     fs::create_dir_all(apps.join("foreground"))?;
     fs::create_dir_all(apps.join("background"))?;
     set_group_limits()?;
+    start_pressure_monitor();
 
     eprintln!(
         "rustshell-init: cgroup-v2 memory policy active (foreground memory.low=25% RAM; background memory.high=60% RAM)"
