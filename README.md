@@ -105,12 +105,13 @@ For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs. By default, ev
 
 1. Cross-builds all Rust workspace binaries for the selected musl target.
 2. Extracts the supplied Alpine minirootfs.
-3. Installs `rustshell-init`, `repo-guard`, `run-gui`, `rsfetch`, `rsdoctor`, `rsmem`, and `rsecc` into that rootfs.
+3. Installs the compiled Linux kernel modules into the Alpine rootfs and runs the kernel's `modules_install` target.
+4. Installs `rustshell-init`, `repo-guard`, `run-gui`, `rsfetch`, `rsdoctor`, `rsmem`, and `rsecc` into that rootfs.
 4. Writes Alpine repository configuration and hostname.
 5. Creates a Linux `newc` initramfs, including early console device nodes.
 6. Writes a GRUB menu and invokes `grub-mkrescue` to produce a hybrid ISO.
 
-Required host tools: `curl`, `tar`, GNU `make`, an x86-capable C toolchain, kernel build dependencies (`bc`, `bison`, `flex`, OpenSSL and ELF development headers), `grub-mkrescue`, and `xorriso`; QEMU is required for the smoke test. Only the Alpine minirootfs archive must be supplied: the kernel source is already in this repository and is compiled locally without project patches. Cross-compilation can use `cross`; set `RUSTSHELL_CARGO=cross`. Set `RUSTSHELL_ALPINE_BRANCH` to override the default repository branch (`v3.25`).
+Required host tools: `curl`, `tar`, GNU `make`, an x86-capable C toolchain, `depmod` (kmod), kernel build dependencies (`bc`, `bison`, `flex`, OpenSSL and ELF development headers), `grub-mkrescue`, and `xorriso`; QEMU is required for the smoke test. Only the Alpine minirootfs archive must be supplied: the kernel source is already in this repository and is compiled locally without project patches. Cross-compilation can use `cross`; set `RUSTSHELL_CARGO=cross`. Set `RUSTSHELL_ALPINE_BRANCH` to override the default repository branch (`v3.25`).
 
 Clone normally with `git clone https://github.com/Vixxx1Vo/RustShell-OS.git`. The committed `kernel/linux` directory must contain the full source tree; no Git submodule or Git operation is needed to build an image. The one-time `vendor-kernel` import needs network access, curl, and tar with xz support. Actual image builds need make, a C toolchain, and the normal kernel build dependencies.\n\nThe repository currently has Rust workspace CI for both targets. Full kernel compilation, ISO production, and QEMU boot testing are not yet wired into GitHub Actions; use the `xtask` commands above on a Linux build host with the required dependencies. Runtime kernel self-updating is not implemented yet: the current image is a live initramfs without a persistent boot partition or installer. That must be added before an installed system can safely stage a new kernel, update its bootloader entry, and retain a rollback kernel.
 
@@ -133,15 +134,30 @@ NVIDIA modules are not bundled.
 
 The image includes four Rust utilities:
 
-- `rsfetch` — Fastfetch-style OS, kernel, CPU, RAM, PCI/USB, GPU, and network summary.
-- `rsdoctor` — PCI/USB driver binding, input devices, network links, critical proc/sys files, kernel warnings/errors, and EDAC checks.
-- `rsmem` — RAM/swap/cache accounting and Linux PSI memory-pressure telemetry.
-- `rsecc` — EDAC memory-controller counters for corrected and uncorrected errors.
+- `rsfetch` — OS, kernel, architecture, CPU threads, RAM, PCI/USB, GPU vendor/device IDs, network interfaces, and ECC telemetry summary.
+- `rsdoctor` — bound PCI/USB drivers, input devices, network and block drivers, critical system files, root mount information, kernel/syslog warnings, and EDAC/RAS information.
+- `rsmem` — RAM/swap/cache accounting, Linux PSI memory pressure, and cgroup-v2 process placement.
+- `rsecc` — EDAC memory-controller counters and relevant RAS/MCE kernel log entries.
 
-These commands report the live Linux kernel interfaces; they do not pretend to replace a driver or perform destructive filesystem repairs. The image kernel configuration enables PSI, memory cgroups, EDAC, AMD64 EDAC, and ACPI GHES reporting where supported. Actual ECC operation still requires ECC-capable DIMMs, a supporting CPU memory controller and motherboard, and ECC enabled in firmware/BIOS. If the platform or firmware does not expose EDAC/RAS telemetry, `rsecc` reports the status as unknown rather than claiming ECC is disabled.
+Examples:
 
-The current `rsmem` is telemetry, not an iOS-style app lifecycle manager: Linux remains responsible for page reclaim, cache management, swap, and OOM decisions. A true priority-based foreground/background policy requires the next integration layer (managed app launch plus cgroup v2 memory protection); it must not arbitrarily kill system processes or reserve RAM based on guessed values.
+```text
+rsfetch
+rsdoctor
+rsecc
+rsmem status
+rsmem run foreground -- firefox
+rsmem run background -- sync-client
+rsmem move 1234 background
+```
 
+PID 1 mounts cgroup v2 and attempts to initialize the RustShell memory hierarchy. The foreground group receives a soft `memory.low` protection of 25% of detected RAM; the background group receives a `memory.high` reclaim/throttling threshold of 60%. These are initial policy defaults, not fixed RAM reservations or hard limits. The kernel continues to manage page cache, reclaim, swap, and OOM behavior. Applications must be launched through `rsmem run` or explicitly moved with `rsmem move` to enter a managed group. If cgroup v2 or the memory controller is unavailable, the manager reports that it is unavailable and leaves kernel defaults in place.
+
+The image builder now builds and installs the kernel's configured modules into `/lib/modules/<kernel-release>`, so PID 1's modalias scan and `modprobe` can resolve actual module dependencies. A device can still require firmware blobs or a driver not enabled in the kernel configuration. The build host needs `depmod` (normally supplied by kmod) for a complete module dependency index.
+
+The kernel configuration enables PSI, memory cgroups, EDAC, ACPI GHES/RAS reporting, and a baseline set of virtio, storage, USB HID, GPU, and network drivers. Actual ECC operation still requires ECC-capable DIMMs, a supporting CPU memory controller and motherboard, and ECC enabled in firmware/BIOS. If the platform or firmware does not expose EDAC/RAS telemetry, `rsecc` reports the status as unknown rather than claiming ECC is disabled.
+
+Filesystem checks are deliberately read-only. They validate critical system paths, read access, and root mount visibility; they do not run filesystem repair or a destructive online `fsck`. For full filesystem integrity checks, boot a maintenance environment and run the filesystem-specific checker while the target filesystem is unmounted.
 ## Runtime prerequisites
 
 - Linux kernel with procfs, sysfs, devtmpfs, netlink uevents, VT, and DRM/KMS support.
