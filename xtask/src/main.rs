@@ -707,6 +707,9 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
         "rustshell-init",
         &rootfs.join("sbin/rustshell-init"),
     )?;
+    fs::copy("boot-message.sh", rootfs.join("boot-message.sh"))
+        .map_err(|error| format!("cannot install root-level boot-message.sh into initramfs: {error}"))?;
+    ensure_directory(&rootfs.join("var/log"))?;
     copy_binary(
         arch.target(),
         "repo-guard",
