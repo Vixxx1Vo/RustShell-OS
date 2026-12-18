@@ -1,4 +1,3 @@
-use std::ffi::{CStr, CString};
 use std::io;
 use std::path::Path;
 use std::process::{Child, Command};
@@ -12,19 +11,12 @@ use rustix::system::sethostname;
 fn mount_fs(target: &str, filesystem: &str, data: Option<&str>) -> io::Result<()> {
     std::fs::create_dir_all(target)?;
 
-    let filesystem = CString::new(filesystem)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid filesystem name"))?;
-    let data = data
-        .map(CString::new)
-        .transpose()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid mount data"))?;
-
     match mount(
-        None::<&CStr>,
+        "none",
         Path::new(target),
-        Some(filesystem.as_c_str()),
+        filesystem,
         MountFlags::empty(),
-        data.as_deref(),
+        data,
     ) {
         Ok(()) => Ok(()),
         Err(error) if error == rustix::io::Errno::BUSY => Ok(()),
@@ -61,7 +53,6 @@ fn start_uevent_listener() {
 }
 
 fn listen_for_uevents() {
-    // Linux NETLINK_KOBJECT_UEVENT protocol number.
     const NETLINK_KOBJECT_UEVENT: libc::c_int = 15;
 
     let socket = unsafe {
