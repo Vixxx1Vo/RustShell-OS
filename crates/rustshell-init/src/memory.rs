@@ -152,18 +152,37 @@ pub fn initialize_cgroups() -> io::Result<()> {
     let system = Path::new(SYSTEM_GROUP);
     let apps = Path::new(APP_ROOT);
 
-    fs::create_dir_all(system)?;
-    fs::create_dir_all(apps)?;
+    // cgroup v2 forbids enabling domain controllers while processes remain
+    // directly in the parent cgroup. Create only the system leaf first and
+    // move PID 1 out of the root before enabling the memory controller.
+    fs::create_dir_all(system).map_err(|error| {
+        io::Error::new(error.kind(), format!("cannot create system cgroup: {error}"))
+    })?;
 
     let pid = std::process::id().to_string();
-    write_value(system.join("cgroup.procs"), &pid)?;
+    write_value(system.join("cgroup.procs"), &pid).map_err(|error| {
+        io::Error::new(error.kind(), format!("cannot move PID 1 into system cgroup: {error}"))
+    })?;
 
-    enable_memory_controller(root)?;
-    enable_memory_controller(apps)?;
+    enable_memory_controller(root).map_err(|error| {
+        io::Error::new(error.kind(), format!("cannot enable memory controller at cgroup root: {error}"))
+    })?;
+
+    // Create the application hierarchy only after the parent has delegated
+    // the memory controller. This avoids relying on controller propagation
+    // to cgroups that were created before delegation.
+    fs::create_dir_all(apps).map_err(|error| {
+        io::Error::new(error.kind(), format!("cannot create application cgroup: {error}"))
+    })?;
+    enable_memory_controller(apps).map_err(|error| {
+        io::Error::new(error.kind(), format!("cannot enable memory controller for applications: {error}"))
+    })?;
 
     fs::create_dir_all(apps.join("foreground"))?;
     fs::create_dir_all(apps.join("background"))?;
-    set_group_limits()?;
+    set_group_limits().map_err(|error| {
+        io::Error::new(error.kind(), format!("cannot apply foreground/background memory policy: {error}"))
+    })?;
     start_pressure_monitor();
 
     eprintln!(
