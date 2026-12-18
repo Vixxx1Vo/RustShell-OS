@@ -451,7 +451,7 @@ fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
         let arguments = args.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
         let result = run_arch_command(&root, program, &arguments)?;
         if result != ExitCode::SUCCESS {
-            return Err(format!("{program} {:?} failed with {result}", args));
+            return Err(format!("{program} {:?} failed with {result:?}", args));
         }
     }
     println!(
