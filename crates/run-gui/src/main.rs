@@ -16,9 +16,7 @@ fn current_tty() -> io::Result<PathBuf> {
     }
 
     let mut buffer = [0_i8; 256];
-    let result = unsafe {
-        libc::ttyname_r(libc::STDIN_FILENO, buffer.as_mut_ptr(), buffer.len())
-    };
+    let result = unsafe { libc::ttyname_r(libc::STDIN_FILENO, buffer.as_mut_ptr(), buffer.len()) };
     if result != 0 {
         return Err(io::Error::from_raw_os_error(result));
     }
@@ -49,7 +47,10 @@ fn verify_active_vt(tty: &Path) -> io::Result<()> {
     if tty_name != active {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("{} is not the active virtual terminal (active: {active})", tty.display()),
+            format!(
+                "{} is not the active virtual terminal (active: {active})",
+                tty.display()
+            ),
         ));
     }
     Ok(())
