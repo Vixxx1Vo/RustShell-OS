@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   check:
@@ -64,3 +64,24 @@ jobs:
           sudo env RUSTSHELL_ARCH_ROOT=/var/tmp/rustshell-arch-root target/debug/repo-guard arch-bootstrap
           sudo env RUSTSHELL_ARCH_ROOT=/var/tmp/rustshell-arch-root target/debug/repo-guard pacman --version
           test "$(sudo env RUSTSHELL_ARCH_ROOT=/var/tmp/rustshell-arch-root target/debug/repo-guard arch /usr/bin/uname -m)" = "x86_64"
+
+  vendor-kernel-source:
+    name: Import full Linux source into repository
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Download and unpack latest stable Linux source
+        run: cargo run --locked -p xtask -- vendor-kernel
+      - name: Replace Git submodule with ordinary source directory
+        run: |
+          git rm --cached -f kernel/linux
+          git rm -f .gitmodules
+          git add kernel/linux
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Vendor complete upstream Linux kernel source"
+          git push origin HEAD:main
