@@ -23,7 +23,9 @@ impl AlpineArch {
     fn from_machine(machine: &str) -> Result<Self, String> {
         match machine.trim() {
             "x86_64" | "amd64" => Ok(Self::X86_64),
-            other => Err(format!("unsupported machine architecture: {other}; RustShell-OS supports x86_64 only")),
+            other => Err(format!(
+                "unsupported machine architecture: {other}; RustShell-OS supports x86_64 only"
+            )),
         }
     }
 }
