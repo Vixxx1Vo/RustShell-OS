@@ -672,7 +672,10 @@ fn check_files() -> (usize, usize) {
         Ok(_) => println!("[ OK ] Kernel module index: {}", module_index.display()),
         Err(error) => {
             errors += 1;
-            println!("[FAIL] Kernel module index: {}: {error}", module_index.display());
+            println!(
+                "[FAIL] Kernel module index: {}: {error}",
+                module_index.display()
+            );
         }
     }
 
