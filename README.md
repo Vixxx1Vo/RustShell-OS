@@ -14,12 +14,26 @@ The planned `run-gui <app>` interface is intended to launch a temporary Wayland 
 
 ### Packages and architecture safety
 
-Alpine Linux `apk` is the selected package format and package manager. The target architectures are:
+Alpine Linux `apk` is the package manager. RustShell-Os supports:
 
-- `i686-unknown-linux-musl` — 32-bit x86; Alpine repository architecture must be `x86`.
-- `x86_64-unknown-linux-musl` — 64-bit x86_64; Alpine repository architecture must be `x86_64`.
+- `i686-unknown-linux-musl` — 32-bit x86; Alpine architecture `x86`.
+- `x86_64-unknown-linux-musl` — 64-bit x86_64; Alpine architecture `x86_64`.
 
-`repo-guard` currently detects the machine architecture and reports the matching Alpine repository architecture. Repository configuration enforcement and package-download mediation remain to be implemented.
+`repo-guard` reads the running kernel architecture using the `uname(2)` system call, validates the configured repository URLs, and invokes `apk` with an explicit architecture. It rejects repository URLs containing an explicit conflicting `/x86` or `/x86_64` path segment, and blocks caller-supplied options that could override the architecture or add unvalidated repositories.
+
+Alpine's normal repository configuration commonly uses base URLs ending in `/main` or `/community`; apk-tools itself appends the selected architecture when retrieving the index. Therefore, pinning apk-tools with `--arch x86` or `--arch x86_64` is the correct enforcement point for standard Alpine mirrors. Explicit architecture-specific URLs are accepted only when they match the running kernel.
+
+Usage:
+
+```text
+repo-guard detect
+repo-guard check
+repo-guard check /path/to/repositories
+repo-guard apk update
+repo-guard apk add busybox
+```
+
+Set `RUSTSHELL_APK_REPOSITORIES` to validate and use a non-default repositories file. Package operations should be performed through `repo-guard apk`, not by invoking `apk` directly.
 
 ### Build system
 
@@ -30,7 +44,7 @@ The `xtask` crate is the Rust-native home for future rootfs assembly, ISO genera
 | Path | Purpose |
 | --- | --- |
 | `crates/rustshell-init` | PID 1, virtual filesystem setup, hostname, uevent listener, console shell supervision |
-| `crates/repo-guard` | Host architecture detection and Alpine repository architecture policy |
+| `crates/repo-guard` | Runtime architecture detection, repository validation, architecture-pinned apk wrapper |
 | `crates/run-gui` | GUI application launcher entry point |
 | `xtask` | Rust-native build task runner |
 
