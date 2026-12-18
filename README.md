@@ -105,7 +105,7 @@ For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs. By default, ev
 
 1. Cross-builds all Rust workspace binaries for the selected musl target.
 2. Extracts the supplied Alpine minirootfs.
-3. Installs `rustshell-init`, `repo-guard`, and `run-gui` into that rootfs.
+3. Installs `rustshell-init`, `repo-guard`, `run-gui`, `rsfetch`, `rsdoctor`, `rsmem`, and `rsecc` into that rootfs.
 4. Writes Alpine repository configuration and hostname.
 5. Creates a Linux `newc` initramfs, including early console device nodes.
 6. Writes a GRUB menu and invokes `grub-mkrescue` to produce a hybrid ISO.
@@ -128,6 +128,19 @@ for kernel drivers or firmware. CPU support is normally built into the kernel;
 GPU and network support depends on the selected kernel's enabled drivers and
 the Alpine firmware packages installed in the root filesystem. Proprietary
 NVIDIA modules are not bundled.
+
+### System diagnostics and memory/ECC reporting
+
+The image includes four Rust utilities:
+
+- `rsfetch` — Fastfetch-style OS, kernel, CPU, RAM, PCI/USB, GPU, and network summary.
+- `rsdoctor` — PCI/USB driver binding, input devices, network links, critical proc/sys files, kernel warnings/errors, and EDAC checks.
+- `rsmem` — RAM/swap/cache accounting and Linux PSI memory-pressure telemetry.
+- `rsecc` — EDAC memory-controller counters for corrected and uncorrected errors.
+
+These commands report the live Linux kernel interfaces; they do not pretend to replace a driver or perform destructive filesystem repairs. The image kernel configuration enables PSI, memory cgroups, EDAC, AMD64 EDAC, and ACPI GHES reporting where supported. Actual ECC operation still requires ECC-capable DIMMs, a supporting CPU memory controller and motherboard, and ECC enabled in firmware/BIOS. If the platform or firmware does not expose EDAC/RAS telemetry, `rsecc` reports the status as unknown rather than claiming ECC is disabled.
+
+The current `rsmem` is telemetry, not an iOS-style app lifecycle manager: Linux remains responsible for page reclaim, cache management, swap, and OOM decisions. A true priority-based foreground/background policy requires the next integration layer (managed app launch plus cgroup v2 memory protection); it must not arbitrarily kill system processes or reserve RAM based on guessed values.
 
 ## Runtime prerequisites
 
