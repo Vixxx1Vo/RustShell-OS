@@ -392,7 +392,6 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     Ok(image)
 }
 
-
 fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Result<(), String> {
     if !alpine_archive.is_file() {
         return Err(format!(
