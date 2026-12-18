@@ -1,8 +1,8 @@
 # RustShell-Os
 
-RustShell-Os is a console-first Linux distribution foundation. Project-owned system utilities and build orchestration are written in Rust. It uses an unmodified upstream Linux kernel downloaded from kernel.org, Alpine Linux userspace, and supports 32-bit x86 and x86_64.
+RustShell-Os is a console-first Linux distribution foundation. Project-owned system utilities and build orchestration are written in Rust. It uses an unmodified upstream Linux kernel from the official kernel.org stable Git repository, Alpine Linux userspace, and supports 32-bit x86 and x86_64.
 
-**Status:** the repository contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, and a Rust-native initramfs/ISO builder. The image builder resolves the latest stable upstream Linux release from kernel.org at build time, downloads its official source archive, and compiles it without project patches. A specific release can be pinned with `RUSTSHELL_KERNEL_VERSION`. Kernel compilation and full ISO/QEMU boot validation still need to be run; do not treat the image pipeline as verified until those tests pass.
+**Status:** the repository contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, and a Rust-native initramfs/ISO builder. The full upstream Linux source is linked into `kernel/linux` as a Git submodule of the official kernel.org stable repository. The image builder resolves the latest stable release from kernel.org, fetches that exact signed release tag into the submodule checkout, and compiles it without project patches. A specific release can be pinned with `RUSTSHELL_KERNEL_VERSION`. Kernel compilation and full ISO/QEMU boot validation still need to be run; do not treat the image pipeline as verified until those tests pass.
 
 ## Design
 
@@ -93,7 +93,7 @@ cargo xtask test
 cargo xtask fmt
 ```
 
-Create a bootable ISO from an Alpine minirootfs archive. The image builder queries `https://www.kernel.org/releases.json`, selects `latest_stable.version`, downloads that official kernel.org source archive, and compiles it locally. It does not select mainline release candidates or linux-next. To reproduce a build or pin a tested release, set `RUSTSHELL_KERNEL_VERSION`:
+Create a bootable ISO from an Alpine minirootfs archive. The image builder queries `https://www.kernel.org/releases.json`, selects `latest_stable.version`, fetches the matching `v<version>` tag from the kernel.org stable Git repository in `kernel/linux`, and compiles that source tree locally. The initial submodule revision is pinned to Linux 7.3.9 for reproducible checkouts. It does not select mainline release candidates or linux-next. To reproduce a build or pin a tested release, set `RUSTSHELL_KERNEL_VERSION`:
 
 ```text
 cargo xtask image x86_64 alpine-minirootfs.tar.gz
@@ -112,7 +112,7 @@ For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs. By default, ev
 
 Required host tools: `curl`, `tar`, GNU `make`, an x86-capable C toolchain, kernel build dependencies (`bc`, `bison`, `flex`, OpenSSL and ELF development headers), `grub-mkrescue`, and `xorriso`; QEMU is required for the smoke test. Only the Alpine minirootfs archive must be supplied: the kernel is fetched from the official kernel.org archive and built locally without project patches. Cross-compilation can use `cross`; set `RUSTSHELL_CARGO=cross`. Set `RUSTSHELL_ALPINE_BRANCH` to override the default repository branch (`v3.25`).
 
-The repository currently has Rust workspace CI for both targets. Full kernel compilation, ISO production, and QEMU boot testing are not yet wired into GitHub Actions; use the `xtask` commands above on a Linux build host with the required dependencies. Runtime kernel self-updating is not implemented yet: the current image is a live initramfs without a persistent boot partition or installer. That must be added before an installed system can safely stage a new kernel, update its bootloader entry, and retain a rollback kernel.
+Clone the project with `git clone --recurse-submodules https://github.com/Vixxx1Vo/RustShell-OS.git` so the full Linux source is present. If the submodule was omitted, `cargo xtask image` initializes it automatically; the build host needs Git, make, a C toolchain, and the normal kernel build dependencies.\n\nThe repository currently has Rust workspace CI for both targets. Full kernel compilation, ISO production, and QEMU boot testing are not yet wired into GitHub Actions; use the `xtask` commands above on a Linux build host with the required dependencies. Runtime kernel self-updating is not implemented yet: the current image is a live initramfs without a persistent boot partition or installer. That must be added before an installed system can safely stage a new kernel, update its bootloader entry, and retain a rollback kernel.
 
 ## Hardware initialization
 
