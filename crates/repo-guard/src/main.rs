@@ -36,7 +36,10 @@ fn machine_architecture() -> Result<AlpineArch, String> {
     let mut information = std::mem::MaybeUninit::<libc::utsname>::uninit();
     let result = unsafe { libc::uname(information.as_mut_ptr()) };
     if result != 0 {
-        return Err(format!("uname syscall failed: {}", std::io::Error::last_os_error()));
+        return Err(format!(
+            "uname syscall failed: {}",
+            std::io::Error::last_os_error()
+        ));
     }
 
     let information = unsafe { information.assume_init() };
@@ -60,10 +63,7 @@ fn repository_path(url: &str) -> Result<&str, String> {
     }
 
     let path_and_suffix = &remainder[authority_end..];
-    let path = path_and_suffix
-        .split(['?', '#'])
-        .next()
-        .unwrap_or_default();
+    let path = path_and_suffix.split(['?', '#']).next().unwrap_or_default();
     Ok(path)
 }
 
@@ -91,7 +91,9 @@ fn validate_repository_url(url: &str, expected: AlpineArch) -> Result<(), String
         if let Some(segment_arch) = segment_arch {
             if let Some(previous) = found_arch {
                 if previous != segment_arch {
-                    return Err(format!("repository URL contains conflicting architecture path segments: {url}"));
+                    return Err(format!(
+                        "repository URL contains conflicting architecture path segments: {url}"
+                    ));
                 }
             }
             found_arch = Some(segment_arch);
@@ -132,7 +134,10 @@ fn validate_repository_file(path: &Path, expected: AlpineArch) -> Result<usize, 
     }
 
     if count == 0 {
-        return Err(format!("{} contains no active repositories", path.display()));
+        return Err(format!(
+            "{} contains no active repositories",
+            path.display()
+        ));
     }
 
     Ok(count)
@@ -276,25 +281,37 @@ mod tests {
 
     #[test]
     fn rejects_cross_architecture_repository_paths() {
-        assert!(validate_repository_url(
-            "https://mirror.example/alpine/v3.23/main/x86_64",
-            AlpineArch::X86
-        ).is_err());
-        assert!(validate_repository_url(
-            "https://mirror.example/alpine/v3.23/main/x86",
-            AlpineArch::X86_64
-        ).is_err());
+        assert!(
+            validate_repository_url(
+                "https://mirror.example/alpine/v3.23/main/x86_64",
+                AlpineArch::X86
+            )
+            .is_err()
+        );
+        assert!(
+            validate_repository_url(
+                "https://mirror.example/alpine/v3.23/main/x86",
+                AlpineArch::X86_64
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn accepts_matching_or_standard_alpine_repository_urls() {
-        assert!(validate_repository_url(
-            "https://mirror.example/alpine/v3.23/main/x86",
-            AlpineArch::X86
-        ).is_ok());
-        assert!(validate_repository_url(
-            "https://mirror.example/alpine/v3.23/main",
-            AlpineArch::X86_64
-        ).is_ok());
+        assert!(
+            validate_repository_url(
+                "https://mirror.example/alpine/v3.23/main/x86",
+                AlpineArch::X86
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_repository_url(
+                "https://mirror.example/alpine/v3.23/main",
+                AlpineArch::X86_64
+            )
+            .is_ok()
+        );
     }
 }
