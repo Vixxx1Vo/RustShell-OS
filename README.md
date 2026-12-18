@@ -92,9 +92,9 @@ GitHub Actions workflow `.github/workflows/image.yml` builds both x86 and x86_64
 
 ## Python easter egg
 
-`easter-eggs/creator_logger.py` is the one deliberately isolated Python joke requested for the repository. It writes the Russian line to its log once per minute. It is not imported by the OS, PID 1, image builder, CI, or runtime. Python stays out of the actual operating-system code.
+`info.py` is the one deliberately isolated Python joke in the repository. It writes the Russian line to its log once per minute. It is not imported by the OS, PID 1, image builder, CI, or runtime. Python stays out of the actual operating-system code.
 
-Run it manually with Python 3 if you want the joke; it is not a service and is not started during boot.
+Run `python3 info.py` manually if you want the joke; it writes one line immediately and then once every 60 seconds. It is not a service and is not started during boot.
 
 ## Runtime prerequisites
 
