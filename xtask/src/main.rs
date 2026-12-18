@@ -841,7 +841,7 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
             break;
         }
         let serial = fs::read_to_string(&log).unwrap_or_default();
-        if serial.contains("RustShell-Os") {
+        if serial.contains("Host: rustshell | PID 1: rustshell-init") {
             let _ = child.kill();
             let _ = child.wait();
             if !serial.contains("cgroup-v2 memory policy active") {
@@ -855,7 +855,7 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
                     .collect::<Vec<_>>()
                     .join("\n");
                 return Err(format!(
-                    "PID 1 booted, but the cgroup-v2 memory manager did not report active; serial log: {}\n--- serial output ---\n{}",
+                    "PID 1 boot banner was detected, but the cgroup-v2 memory manager did not report active; serial log: {}\n--- serial output ---\n{}",
                     log.display(),
                     excerpt
                 ));
@@ -871,7 +871,7 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
         let _ = child.wait();
     }
     let output = fs::read_to_string(&log).unwrap_or_default();
-    if output.contains("RustShell-Os") && output.contains("cgroup-v2 memory policy active") {
+    if output.contains("Host: rustshell | PID 1: rustshell-init") && output.contains("cgroup-v2 memory policy active") {
         println!("QEMU boot smoke test passed; PID 1 and cgroup-v2 memory manager are active.");
         Ok(())
     } else {
@@ -883,10 +883,10 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
             .into_iter()
             .rev()
             .collect();
-        let reason = if output.contains("RustShell-Os") {
+        let reason = if output.contains("Host: rustshell | PID 1: rustshell-init") {
             "PID 1 booted, but the cgroup-v2 memory manager did not report active"
         } else {
-            "QEMU did not reach the RustShell PID 1 banner within 45 seconds"
+            "QEMU did not reach the RustShell PID 1 host banner within 45 seconds"
         };
         Err(format!(
             "{reason}; serial log: {}\n--- serial output ---\n{}",
