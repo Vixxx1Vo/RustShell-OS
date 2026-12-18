@@ -282,12 +282,8 @@ fn status() {
         println!("RAM policy: kernel defaults; no process limits are being applied.");
         return;
     }
-    let foreground_ready = Path::new(APP_ROOT)
-        .join("foreground/memory.low")
-        .is_file();
-    let background_ready = Path::new(APP_ROOT)
-        .join("background/memory.high")
-        .is_file();
+    let foreground_ready = Path::new(APP_ROOT).join("foreground/memory.low").is_file();
+    let background_ready = Path::new(APP_ROOT).join("background/memory.high").is_file();
     if foreground_ready && background_ready {
         println!("Status: ACTIVE (foreground protection and background throttling configured)");
     } else {
