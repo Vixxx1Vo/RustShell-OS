@@ -265,9 +265,20 @@ pub fn run_cli() -> io::Result<()> {
             if args.next().and_then(|value| value.into_string().ok()).as_deref() != Some("--") {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected -- before program"));
             }
+            let destination = group_path(&group)?;
+            if !destination.join("cgroup.procs").is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "memory groups are not initialized; refusing to launch an unmanaged process",
+                ));
+            }
             let program = args.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing program"))?;
             let mut child = Command::new(program).args(args).spawn()?;
-            move_pid(&child.id().to_string(), &group)?;
+            if let Err(error) = move_pid(&child.id().to_string(), &group) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
             let status = child.wait()?;
             std::process::exit(status.code().unwrap_or(1));
         }
