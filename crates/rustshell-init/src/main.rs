@@ -241,7 +241,13 @@ fn start_shell(path: &str) -> io::Result<Child> {
         // BusyBox ash and Alpine /bin/sh use -l for a login shell.
         command.arg("-l");
     }
-    command.spawn()
+    let child = command.spawn()?;
+    if let Err(error) = memory::place_process(child.id(), "foreground") {
+        eprintln!(
+            "rustshell-init: interactive shell remains in system cgroup; foreground policy unavailable: {error}"
+        );
+    }
+    Ok(child)
 }
 
 fn supervise_shell(path: &str) -> ! {
