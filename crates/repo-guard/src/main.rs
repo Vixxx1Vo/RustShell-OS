@@ -408,6 +408,35 @@ fn copy_resolver_config(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn configure_arch_pacman(root: &Path) -> Result<(), String> {
+    let configuration = root.join("etc/pacman.conf");
+    let contents = fs::read_to_string(&configuration)
+        .map_err(|error| format!("cannot read Arch pacman.conf: {error}"))?;
+    let cache_setting = "CacheDir = /tmp/rustshell-pacman-cache";
+    let updated = if contents.contains(cache_setting) {
+        contents
+    } else {
+        let mut lines = Vec::new();
+        let mut found_options = false;
+        for line in contents.lines() {
+            lines.push(line.to_owned());
+            if line.trim() == "[options]" {
+                lines.push(cache_setting.to_owned());
+                found_options = true;
+            }
+        }
+        if !found_options {
+            return Err("Arch pacman.conf has no [options] section".to_owned());
+        }
+        format!("{}\\n", lines.join("\\n"))
+    };
+    fs::write(&configuration, updated)
+        .map_err(|error| format!("cannot configure Arch Pacman cache: {error}"))?;
+    fs::create_dir_all("/tmp/rustshell-pacman-cache")
+        .map_err(|error| format!("cannot create Pacman cache directory: {error}"))?;
+    Ok(())
+}
+
 fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
     ensure_architecture(arch)?;
     let root = arch_root_path()?;
@@ -490,6 +519,7 @@ fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
         "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch\n",
     )
     .map_err(|error| format!("cannot configure Arch package mirrors: {error}"))?;
+    configure_arch_pacman(&root)?;
     for (program, args) in [
         ("pacman-key", vec!["--init"]),
         ("pacman-key", vec!["--populate", "archlinux"]),
