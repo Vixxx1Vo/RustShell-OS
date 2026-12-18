@@ -74,13 +74,15 @@ jobs:
         uses: actions/checkout@v4
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+      - name: Format Rust source
+        run: cargo fmt --all
       - name: Download and unpack latest stable Linux source
         run: cargo run -p xtask -- vendor-kernel
       - name: Replace Git submodule with ordinary source directory
         run: |
           git rm --cached -f kernel/linux
           git rm -f .gitmodules
-          git add kernel/linux
+          git add kernel/linux xtask/src/main.rs
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Vendor complete upstream Linux kernel source"
