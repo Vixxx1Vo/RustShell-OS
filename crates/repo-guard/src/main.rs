@@ -219,8 +219,12 @@ fn arch_root_path() -> Result<PathBuf, String> {
     let parent = configured
         .parent()
         .ok_or_else(|| "Arch root has no parent directory".to_owned())?;
-    fs::create_dir_all(parent)
-        .map_err(|error| format!("cannot create Arch root parent {}: {error}", parent.display()))?;
+    fs::create_dir_all(parent).map_err(|error| {
+        format!(
+            "cannot create Arch root parent {}: {error}",
+            parent.display()
+        )
+    })?;
     let canonical_parent = fs::canonicalize(parent)
         .map_err(|error| format!("cannot resolve Arch root parent: {error}"))?;
     let name = configured
@@ -259,7 +263,9 @@ struct BindMounts {
 
 impl BindMounts {
     fn attach(root: &Path) -> Result<Self, String> {
-        let mut mounts = Self { targets: Vec::new() };
+        let mut mounts = Self {
+            targets: Vec::new(),
+        };
         for name in ["dev", "proc", "sys", "run", "tmp"] {
             let source = Path::new("/").join(name);
             let target = root.join(name);
