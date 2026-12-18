@@ -190,7 +190,9 @@ fn cpu_frequency() -> String {
 fn check_cpu_driver() {
     let policy = Path::new("/sys/devices/system/cpu/cpufreq/policy0");
     if !policy.is_dir() {
-        println!("[INFO] CPU scaling: no cpufreq policy exposed; CPU execution remains kernel-managed");
+        println!(
+            "[INFO] CPU scaling: no cpufreq policy exposed; CPU execution remains kernel-managed"
+        );
         return;
     }
     let driver = read(policy.join("scaling_driver")).unwrap_or_else(|| "unknown".to_owned());
@@ -766,7 +768,12 @@ fn doctor() {
     println!("CPU: {}", cpu_model());
     println!("CPU threads: {}", cpu_threads());
     check_cpu_driver();
-    println!("Loaded modules: {}", read("/proc/modules").map(|data| data.lines().count()).unwrap_or(0));
+    println!(
+        "Loaded modules: {}",
+        read("/proc/modules")
+            .map(|data| data.lines().count())
+            .unwrap_or(0)
+    );
 
     let (pci_checked, pci_missing) = check_pci_drivers();
     let (usb_checked, usb_missing) = check_usb_drivers();
