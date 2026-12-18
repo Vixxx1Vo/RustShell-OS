@@ -31,3 +31,34 @@ jobs:
       - name: Check formatting
         if: matrix.target == 'x86_64-unknown-linux-musl'
         run: cargo fmt --all -- --check
+
+  unit-tests:
+    name: Rust unit tests and formatting
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run workspace tests
+        run: cargo test --workspace
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+  arch-runtime-smoke:
+    name: Arch bootstrap and chroot smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install bootstrap tools
+        run: sudo apt-get update && sudo apt-get install -y curl zstd tar
+      - name: Build repo-guard
+        run: cargo build -p repo-guard
+      - name: Bootstrap official Arch root and verify Pacman
+        run: |
+          sudo env RUSTSHELL_ARCH_ROOT=/tmp/rustshell-arch-root target/debug/repo-guard arch-bootstrap
+          sudo env RUSTSHELL_ARCH_ROOT=/tmp/rustshell-arch-root target/debug/repo-guard pacman --version
+          sudo env RUSTSHELL_ARCH_ROOT=/tmp/rustshell-arch-root target/debug/repo-guard arch /usr/bin/uname -m
