@@ -361,12 +361,14 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     let mut config = fs::read_to_string(&config_path).map_err(|e| format!("cannot read kernel config: {e}"))?;
     for setting in required {
         let key = setting.split('=').next().unwrap_or_default();
-        let lines = config.lines().filter(|line| !line.starts_with(&format!("{key}="))
-            && !line.starts_with(&format!("# {key} is not set"))).map(str::to_owned);
-        config = format!("{}{}\n", lines.collect::<Vec<_>>().join("\n"), if config.is_empty() { "" } else { "\n" });
-        config.push_str(setting);
+        let mut lines = config.lines()
+            .filter(|line| !line.starts_with(&format!("{key}="))
+                && !line.starts_with(&format!("# {key} is not set")))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        lines.push(setting.to_owned());
+        config = format!("{}\\n", lines.join("\\n"));
     }
-    config.push('\n');
     fs::write(&config_path, config).map_err(|e| format!("cannot write kernel config: {e}"))?;
     make(&[OsStr::new("olddefconfig")], "kernel olddefconfig")?;
     let jobs = std::thread::available_parallelism().map(usize::from).unwrap_or(2).to_string();
