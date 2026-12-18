@@ -155,7 +155,7 @@ PID 1 mounts cgroup v2 and attempts to initialize the RustShell memory hierarchy
 
 The image builder now builds and installs the kernel's configured modules into `/lib/modules/<kernel-release>`, so PID 1's modalias scan and `modprobe` can resolve actual module dependencies. A device can still require firmware blobs or a driver not enabled in the kernel configuration. The build host needs `depmod` (normally supplied by kmod) for a complete module dependency index. The kernel configuration includes baseline CPU frequency scaling, USB/HID input, virtio, NVMe/AHCI, Intel/AMD/NVIDIA graphics, Ethernet, and selected Wi-Fi driver families. The selected kernel defconfig and hardware still determine which options survive Kconfig dependency resolution.
 
-The kernel configuration enables PSI, memory cgroups, EDAC, ACPI GHES/RAS reporting, and a baseline set of virtio, storage, USB HID, GPU, and network drivers. Actual ECC operation still requires ECC-capable DIMMs, a supporting CPU memory controller and motherboard, and ECC enabled in firmware/BIOS. If the platform or firmware does not expose EDAC/RAS telemetry, `rsecc` reports the status as unknown rather than claiming ECC is disabled.
+The x86_64 kernel build enables upstream Rust-for-Linux (`CONFIG_RUST=y`) and builds the upstream `rust_minimal.ko` sample module as a hard verification gate. Kernel compilation runs `make rustavailable` before building; the image build is aborted if Kconfig rejects Rust support or the sample Rust module is absent. Rust kernel support is currently enabled for x86_64 only; the upstream 32-bit x86 kernel target remains available for the C kernel and Rust userspace, but does not claim Rust-in-kernel support. The kernel configuration enables PSI, memory cgroups, EDAC, ACPI GHES/RAS reporting, and a baseline set of virtio, storage, USB HID, GPU, and network drivers. Actual ECC operation still requires ECC-capable DIMMs, a supporting CPU memory controller and motherboard, and ECC enabled in firmware/BIOS. If the platform or firmware does not expose EDAC/RAS telemetry, `rsecc` reports the status as unknown rather than claiming ECC is disabled.
 
 Filesystem checks are deliberately read-only. They validate critical system paths, read access, and root mount visibility; they do not run filesystem repair or a destructive online `fsck`. For full filesystem integrity checks, boot a maintenance environment and run the filesystem-specific checker while the target filesystem is unmounted.
 ## Runtime prerequisites
@@ -174,3 +174,18 @@ Filesystem checks are deliberately read-only. They validate critical system path
 - Arch compatibility is available on x86_64 through an explicitly bootstrapped, volatile chroot root; it is not a hardened container and does not yet persist across reboot.
 - QEMU smoke testing only checks that PID 1 reaches its console banner. It is not a full hardware compatibility test.
 - Hardware testing, persistence/installer support, and a polished release process remain future work.
+
+
+## Rust development toolchain
+
+Rust is a first-class project language, not an optional host convenience. The checked-in `rust-toolchain.toml` makes rustup select the stable toolchain and automatically provision `rust-src`, `rustfmt`, `clippy`, and the x86/x86_64 musl compilation targets when Rust is invoked from the repository. Install rustup once on a development machine, then run:
+
+```sh
+rustup show
+cargo xtask rust-check
+cargo xtask check
+cargo xtask test
+cargo xtask fmt
+```
+
+For Rust-for-Linux kernel builds on x86_64, the host additionally needs LLVM/Clang, libclang development headers, and the `bindgen-cli` executable. The CI image job installs these dependencies and checks `rust-src` before configuring the kernel. The kernel's own `make rustavailable` check is authoritative for compatibility between the selected stable Rust compiler and the exact vendored Linux source version. Do not manually pin a random Rust compiler version independently of the kernel: update the stable toolchain and kernel source together, then require the kernel Rust sample-module build to pass.
