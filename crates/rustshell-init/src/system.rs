@@ -1,250 +1,750 @@
 use std::fs;
-use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Clone, Copy)]
-pub enum Mode { Fetch, Doctor, Memory, Ecc }
+pub enum Mode {
+    Fetch,
+    Doctor,
+    Memory,
+    Ecc,
+}
 
 fn read(path: impl AsRef<Path>) -> Option<String> {
-    fs::read_to_string(path).ok().map(|s| s.trim().to_owned())
+    fs::read_to_string(path)
+        .ok()
+        .map(|value| value.trim().to_owned())
 }
-fn exists(path: impl AsRef<Path>) -> bool { path.as_ref().exists() }
+
 fn command_output(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
-    if !output.status.success() { return None; }
+    if !output.status.success() {
+        return None;
+    }
     Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
+
 fn first_line(value: Option<String>) -> String {
-    value.unwrap_or_else(|| "unknown".into()).lines().next().unwrap_or("unknown").to_owned()
+    value
+        .unwrap_or_else(|| "unknown".to_owned())
+        .lines()
+        .next()
+        .unwrap_or("unknown")
+        .to_owned()
 }
-fn bytes(value: &str) -> Option<u64> {
-    value.split_whitespace().next()?.parse().ok()
+
+fn parse_meminfo_value(line: &str) -> Option<u64> {
+    let value = line.split_whitespace().nth(1)?.parse::<u64>().ok()?;
+    let unit = line.split_whitespace().nth(2).unwrap_or("B");
+    match unit {
+        "kB" => value.checked_mul(1024),
+        "B" => Some(value),
+        _ => None,
+    }
 }
-fn human(bytes: u64) -> String {
-    const U: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-    let mut n = bytes as f64;
-    let mut i = 0;
-    while n >= 1024.0 && i < U.len()-1 { n /= 1024.0; i += 1; }
-    format!("{n:.1} {}", U[i])
-}
-fn meminfo() -> Vec<(String,u64)> {
-    let mut out=Vec::new();
-    if let Some(data)=read("/proc/meminfo") {
+
+fn meminfo() -> Vec<(String, u64)> {
+    let mut values = Vec::new();
+    if let Some(data) = read("/proc/meminfo") {
         for line in data.lines() {
-            if let Some((k,v))=line.split_once(':') {
-                if let Some(n)=bytes(v) { out.push((k.to_owned(),n*1024)); }
-            }
-        }
-    }
-    out
-}
-fn mem_value(items:&[(String,u64)], key:&str)->u64 {
-    items.iter().find(|(k,_)| k==key).map(|(_,v)|*v).unwrap_or(0)
-}
-fn cpu_model()->String {
-    read("/proc/cpuinfo").and_then(|s| s.lines().find(|l| l.starts_with("model name") || l.starts_with("Hardware"))
-        .and_then(|l| l.split_once(':').map(|(_,v)|v.trim().to_owned())))
-        .unwrap_or_else(|| first_line(command_output("uname",&["-m"])))
-}
-fn os_release()->String {
-    read("/etc/os-release").and_then(|s| s.lines().find(|l| l.starts_with("PRETTY_NAME="))
-        .map(|l|l.trim_start_matches("PRETTY_NAME=").trim_matches('"').to_owned()))
-        .unwrap_or_else(|| "RustShell-OS".into())
-}
-fn kernel()->String { first_line(command_output("uname",&["-r"])) }
-fn uptime()->String {
-    read("/proc/uptime").and_then(|s|s.split_whitespace().next().map(str::to_owned))
-        .and_then(|s|s.parse::<f64>().ok()).map(|s|format!("{:.0}m",s/60.0)).unwrap_or_else(||"?".into())
-}
-fn count_entries(path:&str)->usize {
-    fs::read_dir(path).map(|x|x.filter_map(Result::ok).count()).unwrap_or(0)
-}
-fn network_names()->Vec<String> {
-    fs::read_dir("/sys/class/net").map(|it|it.filter_map(Result::ok)
-        .map(|e|e.file_name().to_string_lossy().into_owned()).filter(|n|n!="lo").collect()).unwrap_or_default()
-}
-fn driver_for(path:&Path)->String {
-    fs::read_link(path.join("driver")).ok().and_then(|p|p.file_name().map(|n|n.to_string_lossy().into_owned()))
-        .unwrap_or_else(||"unbound".into())
-}
-fn memory_pressure() -> String {
-    let Some(data) = read("/proc/pressure/memory") else {
-        return "PSI unavailable".into();
-    };
-    let mut some = None;
-    let mut full = None;
-    for line in data.lines() {
-        let avg = line.split_whitespace().find_map(|field| field.strip_prefix("avg10="))
-            .and_then(|v| v.parse::<f64>().ok());
-        if line.starts_with("some ") { some = avg; }
-        if line.starts_with("full ") { full = avg; }
-    }
-    match (some, full) {
-        (Some(s), Some(f)) => format!("PSI some={s:.2}% full={f:.2}%"),
-        (Some(s), None) => format!("PSI some={s:.2}% full=n/a"),
-        _ => "PSI data unavailable".into(),
-    }
-}
-fn print_memory() {
-    let m=meminfo();
-    let total=mem_value(&m,"MemTotal"); let avail=mem_value(&m,"MemAvailable");
-    let free=mem_value(&m,"MemFree"); let buffers=mem_value(&m,"Buffers");
-    let cached=mem_value(&m,"Cached"); let swap_total=mem_value(&m,"SwapTotal");
-    let swap_free=mem_value(&m,"SwapFree");
-    println!("RAM:       {} total | {} available | {} used",
-        human(total),human(avail),human(total.saturating_sub(avail)));
-    println!("Breakdown: free {} | buffers {} | cache {}",human(free),human(buffers),human(cached));
-    println!("Swap:      {} total | {} used",human(swap_total),human(swap_total.saturating_sub(swap_free)));
-    if total>0 {
-        let pressure=(total.saturating_sub(avail) as f64/total as f64)*100.0;
-        println!("Pressure:  {:.1}% used (kernel MemAvailable estimate)",pressure);
-        println!("Pressure:  {}",memory_pressure());
-    }
-    if let Some(sw)=read("/proc/sys/vm/swappiness") { println!("Swappiness: {sw}"); }
-    if exists("/sys/block/zram0") { println!("zRAM:      present"); } else { println!("zRAM:      not detected"); }
-    println!("Policy:    adaptive reporting; Linux kernel retains page-cache/reclaim and OOM decisions.");
-}
-fn print_ecc() {
-    let edac="/sys/devices/system/edac/mc";
-    if !exists(edac) { println!("EDAC:      unavailable (no EDAC memory-controller interface exposed)"); }
-    else {
-        println!("EDAC:      interface detected");
-        if let Ok(controllers)=fs::read_dir(edac) {
-            for c in controllers.flatten() {
-                let p=c.path();
-                if !p.file_name().unwrap_or_default().to_string_lossy().starts_with("mc") { continue; }
-                println!("  {}: {}",c.file_name().to_string_lossy(),read(p.join("mc_name")).unwrap_or_else(||"controller".into()));
-                for (file,label) in [("ce_count","corrected"),("ue_count","uncorrected"),("ce_noinfo_count","corrected-no-info"),("ue_noinfo_count","uncorrected-no-info")] {
-                    if let Some(v)=read(p.join(file)) { println!("    {label}: {v}"); }
+            if let Some((key, value)) = line.split_once(':') {
+                if let Some(bytes) = parse_meminfo_value(&format!("{key}: {value}")) {
+                    values.push((key.to_owned(), bytes));
                 }
             }
         }
     }
-    let ras="/sys/kernel/debug/ras";
-    println!("RAS debugfs: {}",if exists(ras) {"available"} else {"not mounted/not exposed"});
-    if let Some(v)=read("/sys/devices/system/edac/mc/mc0/ce_count") {
-        println!("ECC status: controller reports corrected-error counter = {v}");
-    } else { println!("ECC status: unknown; absence of EDAC does NOT prove ECC is disabled or absent."); }
-    println!("Note: ECC capability/active mode is platform + BIOS + memory-controller dependent.");
+    values
 }
+
+fn mem_value(items: &[(String, u64)], key: &str) -> u64 {
+    items
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| *value)
+        .unwrap_or(0)
+}
+
+fn human(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+fn cpu_model() -> String {
+    read("/proc/cpuinfo")
+        .and_then(|data| {
+            data.lines()
+                .find(|line| {
+                    line.starts_with("model name")
+                        || line.starts_with("Hardware")
+                        || line.starts_with("Processor")
+                })
+                .and_then(|line| line.split_once(':').map(|(_, value)| value.trim().to_owned()))
+        })
+        .unwrap_or_else(|| first_line(command_output("uname", &["-m"])))
+}
+
+fn cpu_threads() -> usize {
+    read("/sys/devices/system/cpu/online")
+        .map(|value| {
+            value
+                .split(',')
+                .map(|part| {
+                    if let Some((start, end)) = part.split_once('-') {
+                        let first = start.parse::<usize>().unwrap_or(0);
+                        let last = end.parse::<usize>().unwrap_or(first);
+                        last.saturating_sub(first).saturating_add(1)
+                    } else {
+                        1
+                    }
+                })
+                .sum()
+        })
+        .unwrap_or_else(|| {
+            read("/proc/cpuinfo")
+                .map(|data| data.lines().filter(|line| line.starts_with("processor")).count())
+                .unwrap_or(0)
+        })
+}
+
+fn os_release() -> String {
+    read("/etc/os-release")
+        .and_then(|data| {
+            data.lines()
+                .find(|line| line.starts_with("PRETTY_NAME="))
+                .map(|line| {
+                    line.trim_start_matches("PRETTY_NAME=")
+                        .trim_matches('"')
+                        .to_owned()
+                })
+        })
+        .unwrap_or_else(|| "RustShell-OS".to_owned())
+}
+
+fn kernel() -> String {
+    first_line(command_output("uname", &["-r"]))
+}
+
+fn architecture() -> String {
+    first_line(command_output("uname", &["-m"]))
+}
+
+fn uptime() -> String {
+    read("/proc/uptime")
+        .and_then(|data| data.split_whitespace().next().map(str::to_owned))
+        .and_then(|value| value.parse::<f64>().ok())
+        .map(|seconds| {
+            let total = seconds as u64;
+            let days = total / 86_400;
+            let hours = (total % 86_400) / 3_600;
+            let minutes = (total % 3_600) / 60;
+            format!("{days}d {hours}h {minutes}m")
+        })
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+fn driver_for(path: &Path) -> String {
+    fs::canonicalize(path.join("driver"))
+        .ok()
+        .and_then(|target| target.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "unbound".to_owned())
+}
+
+fn network_names() -> Vec<String> {
+    fs::read_dir("/sys/class/net")
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name != "lo")
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn pci_class_label(class: &str) -> Option<&'static str> {
+    match class.get(0..6)? {
+        "0x0300" | "0x0302" | "0x0380" => Some("GPU/display"),
+        "0x0200" | "0x0280" => Some("network"),
+        "0x0100" | "0x0106" | "0x0108" => Some("storage"),
+        "0x0c03" => Some("USB controller"),
+        _ => None,
+    }
+}
+
+fn pci_vendor_name(vendor: &str) -> &'static str {
+    match vendor {
+        "0x1002" => "AMD",
+        "0x10de" => "NVIDIA",
+        "0x8086" => "Intel",
+        "0x1022" => "AMD",
+        _ => "unknown vendor",
+    }
+}
+
+fn gpu_devices() -> Vec<String> {
+    let mut devices = Vec::new();
+    let Ok(entries) = fs::read_dir("/sys/bus/pci/devices") else {
+        return devices;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(class) = read(path.join("class")) else {
+            continue;
+        };
+        if !class.starts_with("0x03") {
+            continue;
+        }
+        let vendor = read(path.join("vendor")).unwrap_or_default();
+        let device = read(path.join("device")).unwrap_or_default();
+        devices.push(format!(
+            "{} {}:{} ({})",
+            pci_vendor_name(&vendor),
+            vendor,
+            device,
+            driver_for(&path)
+        ));
+    }
+    devices
+}
+
+fn memory_pressure() -> String {
+    let Some(data) = read("/proc/pressure/memory") else {
+        return "PSI unavailable".to_owned();
+    };
+    let mut some = None;
+    let mut full = None;
+    for line in data.lines() {
+        let average = line
+            .split_whitespace()
+            .find_map(|field| field.strip_prefix("avg10="))
+            .and_then(|value| value.parse::<f64>().ok());
+        if line.starts_with("some ") {
+            some = average;
+        } else if line.starts_with("full ") {
+            full = average;
+        }
+    }
+    match (some, full) {
+        (Some(some), Some(full)) => format!("some={some:.2}% full={full:.2}% (10s avg)"),
+        (Some(some), None) => format!("some={some:.2}% full=n/a"),
+        _ => "PSI data unavailable".to_owned(),
+    }
+}
+
+fn print_memory() {
+    let values = meminfo();
+    let total = mem_value(&values, "MemTotal");
+    let available = mem_value(&values, "MemAvailable");
+    let free = mem_value(&values, "MemFree");
+    let buffers = mem_value(&values, "Buffers");
+    let cached = mem_value(&values, "Cached");
+    let swap_total = mem_value(&values, "SwapTotal");
+    let swap_free = mem_value(&values, "SwapFree");
+    println!(
+        "RAM:       {} total | {} available | {} used",
+        human(total),
+        human(available),
+        human(total.saturating_sub(available))
+    );
+    println!(
+        "Breakdown: free {} | buffers {} | cache {}",
+        human(free),
+        human(buffers),
+        human(cached)
+    );
+    println!(
+        "Swap:      {} total | {} used",
+        human(swap_total),
+        human(swap_total.saturating_sub(swap_free))
+    );
+    if total > 0 {
+        let used_percent = total.saturating_sub(available) as f64 / total as f64 * 100.0;
+        println!("Usage:     {used_percent:.1}% (MemAvailable estimate)");
+    }
+    println!("Pressure:  {}", memory_pressure());
+    if let Some(swappiness) = read("/proc/sys/vm/swappiness") {
+        println!("Swappiness: {swappiness}");
+    }
+    println!(
+        "zRAM:      {}",
+        if Path::new("/sys/block/zram0").exists() {
+            "present"
+        } else {
+            "not detected"
+        }
+    );
+    println!(
+        "Policy:    {}",
+        if Path::new("/sys/fs/cgroup/rustshell-apps/foreground/memory.low").exists() {
+            "cgroup v2 active; foreground protected and background throttled"
+        } else {
+            "kernel defaults; RustShell cgroup policy unavailable"
+        }
+    );
+}
+
+fn print_ecc() {
+    let edac = Path::new("/sys/devices/system/edac/mc");
+    if !edac.is_dir() {
+        println!("EDAC:      unavailable (no memory-controller interface exposed)");
+    } else {
+        println!("EDAC:      memory-controller interface detected");
+        match fs::read_dir(edac) {
+            Ok(controllers) => {
+                for controller in controllers.flatten() {
+                    let path = controller.path();
+                    let name = controller.file_name().to_string_lossy().into_owned();
+                    if !name.starts_with("mc") {
+                        continue;
+                    }
+                    println!(
+                        "  {name}: {}",
+                        read(path.join("mc_name")).unwrap_or_else(|| "controller".to_owned())
+                    );
+                    if let Ok(files) = fs::read_dir(&path) {
+                        for file in files.flatten() {
+                            let filename = file.file_name().to_string_lossy().into_owned();
+                            if filename.ends_with("_count")
+                                && (filename.contains("ce_") || filename.contains("ue_"))
+                            {
+                                if let Some(value) = read(file.path()) {
+                                    println!("    {filename}: {value}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Err(error) => println!("  cannot enumerate EDAC controllers: {error}"),
+        }
+    }
+
+    let ras = Path::new("/sys/kernel/debug/ras");
+    println!(
+        "RAS debugfs: {}",
+        if ras.exists() { "available" } else { "not mounted/not exposed" }
+    );
+
+    if let Some(logs) = command_output("dmesg", &[]) {
+        let matches: Vec<&str> = logs
+            .lines()
+            .filter(|line| {
+                let line = line.to_ascii_lowercase();
+                line.contains("edac")
+                    || line.contains("hardware error")
+                    || line.contains("machine check")
+                    || line.contains("mce:")
+                    || line.contains("ras:")
+            })
+            .collect();
+        println!("RAS log lines: {}", matches.len());
+        for line in matches.iter().rev().take(8).rev() {
+            println!("  {line}");
+        }
+    }
+    if !edac.is_dir() {
+        println!("ECC state:   unknown; missing EDAC telemetry does not prove ECC is disabled.");
+    } else {
+        println!("ECC state:   controller telemetry available; verify DIMM mode in firmware/BIOS.");
+    }
+    println!("Note: ECC requires capable DIMMs, CPU memory controller, motherboard and firmware configuration.");
+}
+
 fn fetch() {
-    let m=meminfo(); let total=mem_value(&m,"MemTotal"); let avail=mem_value(&m,"MemAvailable");
-    println!("\x1b[36m      ____  _   _ ____  _   _ ____  _     _     \x1b[0m");
-    println!("\x1b[36m     |  _ \\| | | / ___|| | | / ___|| |   | |    \x1b[0m");
-    println!("\x1b[36m     | |_) | |_| \\___ \\| |_| \\___ \\| |   | |    \x1b[0m");
-    println!("\x1b[36m     |  _ <|  _  |___) |  _  |___) | |___| |___ \x1b[0m");
-    println!("\x1b[36m     |_| \\_\\_| |_|____/|_| |_|____/|_____|_____|\x1b[0m");
+    let values = meminfo();
+    let total = mem_value(&values, "MemTotal");
+    let available = mem_value(&values, "MemAvailable");
+    let gpus = gpu_devices();
     println!();
-    println!("RustShell-OS  |  System snapshot");
-    println!("OS:       {}",os_release());
-    println!("Kernel:   {}",kernel());
-    println!("Arch:     {}",first_line(command_output("uname",&["-m"])));
-    println!("CPU:      {}",cpu_model());
-    println!("Memory:   {} total / {} available",human(total),human(avail));
-    println!("Uptime:   {}",uptime());
-    println!("Network:  {}",if network_names().is_empty() {"no physical interfaces".into()} else {network_names().join(", ")});
-    println!("PCI:      {} devices",count_entries("/sys/bus/pci/devices"));
-    println!("USB:      {} entries",count_entries("/sys/bus/usb/devices"));
-    println!("GPU:      {}",gpu_summary());
-    println!("ECC:      {}",if exists("/sys/devices/system/edac/mc") {"EDAC exposed"} else {"not reported"});
+    println!("RustShell-OS");
+    println!("────────────────────────────────────────────");
+    println!("OS:       {}", os_release());
+    println!("Kernel:   {}", kernel());
+    println!("Arch:     {}", architecture());
+    println!("CPU:      {}", cpu_model());
+    println!("Threads:  {}", cpu_threads());
+    println!("Memory:   {} total / {} available", human(total), human(available));
+    println!("Uptime:   {}", uptime());
+    println!(
+        "GPU:      {}",
+        if gpus.is_empty() {
+            "not detected".to_owned()
+        } else {
+            gpus.join(", ")
+        }
+    );
+    println!(
+        "Network:  {}",
+        if network_names().is_empty() {
+            "no non-loopback interfaces".to_owned()
+        } else {
+            network_names().join(", ")
+        }
+    );
+    println!("PCI:      {} devices", count_entries("/sys/bus/pci/devices"));
+    println!("USB:      {} entries", count_entries("/sys/bus/usb/devices"));
+    println!(
+        "ECC:      {}",
+        if Path::new("/sys/devices/system/edac/mc").is_dir() {
+            "EDAC telemetry exposed"
+        } else {
+            "unknown / not exposed"
+        }
+    );
+    println!("────────────────────────────────────────────");
 }
-fn gpu_summary()->String {
-    let p=Path::new("/sys/bus/pci/devices");
-    let Ok(entries)=fs::read_dir(p) else{return "unknown".into()};
-    for e in entries.flatten() {
-        let d=e.path();
-        if read(d.join("class")).is_some_and(|c|c.starts_with("0x03")) {
-            return format!("{} ({})",e.file_name().to_string_lossy(),driver_for(&d));
+
+fn count_entries(path: &str) -> usize {
+    fs::read_dir(path)
+        .map(|entries| entries.filter_map(Result::ok).count())
+        .unwrap_or(0)
+}
+
+fn check_pci_drivers() -> (usize, usize) {
+    let mut checked = 0;
+    let mut missing = 0;
+    let Ok(entries) = fs::read_dir("/sys/bus/pci/devices") else {
+        println!("[WARN] PCI: sysfs device tree unavailable");
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(class) = read(path.join("class")) else {
+            continue;
+        };
+        let Some(label) = pci_class_label(&class) else {
+            continue;
+        };
+        checked += 1;
+        let driver = driver_for(&path);
+        if driver == "unbound" {
+            missing += 1;
+            println!(
+                "[WARN] PCI {label}: {} has no bound driver",
+                entry.file_name().to_string_lossy()
+            );
+        } else {
+            println!(
+                "[ OK ] PCI {label}: {} -> {driver}",
+                entry.file_name().to_string_lossy()
+            );
         }
     }
-    "not detected on PCI".into()
+    if checked == 0 {
+        println!("[INFO] PCI: no supported GPU/network/storage/USB controller functions found");
+    }
+    (checked, missing)
 }
-fn check_driver_class(path:&str,label:&str) {
-    let Ok(entries)=fs::read_dir(path) else { println!("[WARN] {label}: {path} unavailable"); return };
-    let mut n=0usize; let mut missing=0usize;
-    for e in entries.flatten() {
-        let p=e.path();
-        if p.join("modalias").exists() || p.join("device").exists() {
-            n+=1;
-            let d=driver_for(&p);
-            if d=="unbound" { missing+=1; println!("[WARN] {label}: {} has no bound driver",e.file_name().to_string_lossy()); }
-            else { println!("[ OK ] {label}: {} -> {d}",e.file_name().to_string_lossy()); }
+
+fn check_usb_drivers() -> (usize, usize) {
+    let mut checked = 0;
+    let mut missing = 0;
+    let Ok(entries) = fs::read_dir("/sys/bus/usb/devices") else {
+        println!("[WARN] USB: sysfs device tree unavailable");
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.contains(':') || !path.join("bInterfaceClass").exists() {
+            continue;
+        }
+        checked += 1;
+        let driver = driver_for(&path);
+        if driver == "unbound" {
+            missing += 1;
+            println!("[WARN] USB interface {name}: no bound driver");
+        } else {
+            println!("[ OK ] USB interface {name} -> {driver}");
         }
     }
-    if n==0 { println!("[INFO] {label}: no enumerable devices"); }
-    else if missing==0 { println!("[ OK ] {label}: {n} device(s), all bound"); }
+    if checked == 0 {
+        println!("[INFO] USB: no USB interfaces enumerated (this can be normal)");
+    }
+    (checked, missing)
 }
-fn check_input() {
-    let p="/sys/class/input";
-    let Ok(entries)=fs::read_dir(p) else {println!("[WARN] Input: sysfs unavailable");return};
-    let mut found=0;
-    for e in entries.flatten() {
-        let name=e.file_name().to_string_lossy().into_owned();
-        if name.starts_with("event") || name.starts_with("mouse") {
-            found+=1;
-            let dev=e.path().join("device");
-            println!("[INFO] Input: {name} ({})",read(dev.join("name")).unwrap_or_else(||"device".into()));
+
+fn check_input_devices() -> (usize, usize) {
+    let mut checked = 0;
+    let mut missing = 0;
+    let Ok(entries) = fs::read_dir("/sys/class/input") else {
+        println!("[WARN] Input: sysfs input class unavailable");
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !(name.starts_with("event") || name.starts_with("mouse")) {
+            continue;
+        }
+        checked += 1;
+        let path = entry.path();
+        let device_name = read(path.join("device/name")).unwrap_or_else(|| "unnamed input".to_owned());
+        let driver = fs::canonicalize(path.join("device/driver"))
+            .ok()
+            .and_then(|value| value.file_name().map(|name| name.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "driver not exposed".to_owned());
+        println!("[INFO] Input {name}: {device_name} ({driver})");
+        if driver == "driver not exposed" {
+            missing += 1;
         }
     }
-    if found==0 {println!("[WARN] Input: no event/mouse devices detected (headless systems may be normal)");}
-}
-fn check_network() {
-    let names=network_names();
-    if names.is_empty(){println!("[WARN] Network: no non-loopback interfaces");}
-    for n in names {
-        let base=PathBuf::from("/sys/class/net").join(&n);
-        let state=read(base.join("operstate")).unwrap_or_else(||"unknown".into());
-        let carrier=read(base.join("carrier")).unwrap_or_else(||"?".into());
-        let driver=fs::canonicalize(base.join("device/driver")).ok().and_then(|p|p.file_name().map(|x|x.to_string_lossy().into_owned())).unwrap_or_else(||"virtual/unknown".into());
-        println!("[INFO] Network: {n} driver={driver} state={state} carrier={carrier}");
+    if checked == 0 {
+        println!("[INFO] Input: no event/mouse devices (headless systems may be normal)");
     }
+    (checked, missing)
 }
-fn check_logs() {
-    let logs=command_output("dmesg",&["--level=err,warn"]);
-    match logs {
-        Some(s) if s.is_empty()=>println!("[ OK ] Logs: dmesg reports no warning/error lines"),
-        Some(s)=> {
-            let lines:Vec<&str>=s.lines().collect();
-            println!("[WARN] Logs: {} warning/error line(s) in kernel ring buffer",lines.len());
-            for l in lines.iter().rev().take(12).rev(){println!("       {l}");}
-        },
-        None=>println!("[INFO] Logs: dmesg unavailable or permission denied"),
-    }
-    if let Some(s)=command_output("logread",&[]) {
-        let bad:Vec<&str>=s.lines().filter(|l|{let x=l.to_ascii_lowercase();x.contains("error")||x.contains("failed")||x.contains("warning")}).collect();
-        println!("[INFO] Logs: logread {} suspicious line(s)",bad.len());
-        for l in bad.iter().rev().take(8).rev(){println!("       {l}");}
-    }
-}
-fn check_files() {
-    for p in ["/etc/os-release","/proc/cpuinfo","/proc/meminfo","/proc/mounts","/sys/bus/pci/devices","/sys/class/net","/dev/null","/dev/console"] {
-        match fs::metadata(p) {
-            Ok(m)=>println!("[ OK ] Files: {p} ({})",if m.is_dir(){"directory"}else if m.is_file(){"file"}else{"device/other"}),
-            Err(e)=>println!("[WARN] Files: {p}: {e}"),
+
+fn check_network() -> (usize, usize) {
+    let names = network_names();
+    let mut missing = 0;
+    for name in &names {
+        let base = PathBuf::from("/sys/class/net").join(name);
+        let state = read(base.join("operstate")).unwrap_or_else(|| "unknown".to_owned());
+        let carrier = read(base.join("carrier")).unwrap_or_else(|| "?".to_owned());
+        let driver = fs::canonicalize(base.join("device/driver"))
+            .ok()
+            .and_then(|path| path.file_name().map(|value| value.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "virtual/unknown".to_owned());
+        if driver == "virtual/unknown" && !base.join("device").exists() {
+            println!("[INFO] Network {name}: virtual interface, state={state}");
+        } else {
+            if driver == "virtual/unknown" {
+                missing += 1;
+            }
+            println!("[INFO] Network {name}: driver={driver}, state={state}, carrier={carrier}");
         }
     }
-    let mut checked=0; let mut unreadable=0;
-    for p in ["/etc/os-release","/proc/cpuinfo","/proc/meminfo","/proc/mounts"] {
-        let mut f=match fs::File::open(p){Ok(f)=>f,Err(_)=>{unreadable+=1;continue}};
-        let mut buf=[0u8;64]; if f.read(&mut buf).is_ok(){checked+=1}else{unreadable+=1;}
+    if names.is_empty() {
+        println!("[WARN] Network: no non-loopback interfaces detected");
     }
-    println!("[INFO] Files: {checked} readable critical text sources; {unreadable} unreadable");
-    println!("[INFO] Files: no destructive fsck or checksum scan performed; use filesystem-specific offline checks for full integrity.");
+    (names.len(), missing)
 }
+
+fn check_block_devices() -> (usize, usize) {
+    let mut checked = 0;
+    let mut missing = 0;
+    let Ok(entries) = fs::read_dir("/sys/class/block") else {
+        println!("[INFO] Block: sysfs block class unavailable");
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        let driver = fs::canonicalize(path.join("device/driver"))
+            .ok()
+            .and_then(|value| value.file_name().map(|value| value.to_string_lossy().into_owned()));
+        if let Some(driver) = driver {
+            checked += 1;
+            println!("[ OK ] Block {name}: {driver}");
+        } else if path.join("device").exists() {
+            checked += 1;
+            missing += 1;
+            println!("[WARN] Block {name}: device has no exposed driver link");
+        } else {
+            println!("[INFO] Block {name}: virtual/stacked device");
+        }
+    }
+    (checked, missing)
+}
+
+fn check_files() -> (usize, usize) {
+    let paths = [
+        ("/etc/os-release", true),
+        ("/proc/cpuinfo", true),
+        ("/proc/meminfo", true),
+        ("/proc/mounts", true),
+        ("/sys/bus/pci/devices", true),
+        ("/sys/class/net", true),
+        ("/dev/null", true),
+        ("/dev/console", false),
+        ("/lib/firmware", false),
+        ("/sbin/rustshell-init", false),
+    ];
+    let mut checked = 0;
+    let mut errors = 0;
+    for (path, required) in paths {
+        match fs::metadata(path) {
+            Ok(metadata) => {
+                checked += 1;
+                println!(
+                    "[ OK ] File: {path} ({})",
+                    if metadata.is_dir() { "directory" } else { "present" }
+                );
+            }
+            Err(error) if required => {
+                errors += 1;
+                println!("[FAIL] File: {path}: {error}");
+            }
+            Err(error) => println!("[INFO] File: optional {path} unavailable: {error}"),
+        }
+    }
+
+    for path in ["/etc/os-release", "/proc/cpuinfo", "/proc/meminfo", "/proc/mounts"] {
+        match fs::read(path) {
+            Ok(contents) if !contents.is_empty() => {
+                println!("[ OK ] Read: {path} ({} bytes)", contents.len());
+            }
+            Ok(_) => {
+                errors += 1;
+                println!("[FAIL] Read: {path} is empty");
+            }
+            Err(error) => {
+                errors += 1;
+                println!("[FAIL] Read: {path}: {error}");
+            }
+        }
+    }
+
+    if let Some(mounts) = read("/proc/mounts") {
+        if let Some(root) = mounts.lines().find(|line| line.split_whitespace().nth(1) == Some("/")) {
+            let fields: Vec<&str> = root.split_whitespace().collect();
+            println!(
+                "[INFO] Root filesystem: {} mounted from {} ({})",
+                fields.get(2).copied().unwrap_or("unknown"),
+                fields.get(0).copied().unwrap_or("unknown"),
+                fields.get(3).copied().unwrap_or("unknown")
+            );
+        } else {
+            errors += 1;
+            println!("[FAIL] Root filesystem mount not found in /proc/mounts");
+        }
+    }
+
+    println!("[INFO] File integrity: read-only metadata/read checks completed; no repair or destructive fsck run.");
+    (checked, errors)
+}
+
+fn check_logs() -> (usize, usize) {
+    let logs = command_output("dmesg", &[]);
+    let mut warnings = 0;
+    let mut errors = 0;
+    if let Some(data) = logs {
+        let relevant: Vec<&str> = data
+            .lines()
+            .filter(|line| {
+                let value = line.to_ascii_lowercase();
+                value.contains("error")
+                    || value.contains("failed")
+                    || value.contains("warning")
+                    || value.contains("timeout")
+                    || value.contains("firmware")
+            })
+            .collect();
+        for line in relevant.iter().rev().take(20).rev() {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("error") || lower.contains("failed") || lower.contains("timeout") {
+                errors += 1;
+                println!("[LOG ERROR] {line}");
+            } else {
+                warnings += 1;
+                println!("[LOG WARN ] {line}");
+            }
+        }
+        if relevant.is_empty() {
+            println!("[ OK ] Logs: no warning/error/firmware lines in kernel ring buffer");
+        } else {
+            println!(
+                "[INFO] Logs: showing up to 20 recent relevant kernel lines ({} found)",
+                relevant.len()
+            );
+        }
+    } else {
+        println!("[INFO] Logs: dmesg unavailable or permission denied");
+    }
+
+    if let Some(data) = command_output("logread", &[]) {
+        let relevant: Vec<&str> = data
+            .lines()
+            .filter(|line| {
+                let lower = line.to_ascii_lowercase();
+                lower.contains("error") || lower.contains("failed") || lower.contains("warning")
+            })
+            .collect();
+        for line in relevant.iter().rev().take(10).rev() {
+            println!("[SYSLOG] {line}");
+        }
+        warnings += relevant.len();
+    } else if let Some(data) = command_output("journalctl", &["-b", "-p", "warning", "--no-pager", "-n", "20"]) {
+        for line in data.lines() {
+            println!("[JOURNAL] {line}");
+            warnings += 1;
+        }
+    }
+    (warnings, errors)
+}
+
 fn doctor() {
     println!("RustShell-OS Doctor — hardware, drivers, files and logs");
-    check_driver_class("/sys/bus/pci/devices","PCI");
-    check_driver_class("/sys/bus/usb/devices","USB");
-    check_input();
-    check_network();
-    println!("[INFO] GPU: {}",gpu_summary());
-    println!("[INFO] CPU: {}",cpu_model());
-    check_files();
-    check_logs();
+    println!("CPU: {}", cpu_model());
+    println!("CPU threads: {}", cpu_threads());
+
+    let (pci_checked, pci_missing) = check_pci_drivers();
+    let (usb_checked, usb_missing) = check_usb_drivers();
+    let (input_checked, input_missing) = check_input_devices();
+    let (net_checked, net_missing) = check_network();
+    let (block_checked, block_missing) = check_block_devices();
+    let (files_checked, file_errors) = check_files();
+    let (log_warnings, log_errors) = check_logs();
     print_ecc();
-    println!("Doctor finished. WARN means investigate; virtual/headless devices can be normal.");
+
+    let drivers_checked = pci_checked + usb_checked + input_checked + net_checked + block_checked;
+    let drivers_missing = pci_missing + usb_missing + input_missing + net_missing + block_missing;
+    println!();
+    println!("Diagnostic summary:");
+    println!("  Driver/device classes checked: {drivers_checked}");
+    println!("  Unbound/unknown driver links:  {drivers_missing}");
+    println!("  Critical file checks:         {files_checked}");
+    println!("  File errors:                  {file_errors}");
+    println!("  Recent log warnings:          {log_warnings}");
+    println!("  Recent log errors:            {log_errors}");
+    println!("Doctor finished. Virtual devices and hardware without a Linux driver may be expected.");
 }
-pub fn run(mode:Mode) {
-    match mode { Mode::Fetch=>fetch(), Mode::Doctor=>doctor(), Mode::Memory=>print_memory(), Mode::Ecc=>print_ecc() }
+
+pub fn run(mode: Mode) {
+    match mode {
+        Mode::Fetch => fetch(),
+        Mode::Doctor => doctor(),
+        Mode::Memory => print_memory(),
+        Mode::Ecc => print_ecc(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_meminfo_kilobytes() {
+        assert_eq!(parse_meminfo_value("MemTotal: 1024 kB"), Some(1_048_576));
+    }
+
+    #[test]
+    fn parses_meminfo_bytes() {
+        assert_eq!(parse_meminfo_value("MemTotal: 512 B"), Some(512));
+    }
+
+    #[test]
+    fn rejects_unknown_meminfo_units() {
+        assert_eq!(parse_meminfo_value("MemTotal: 512 widgets"), None);
+    }
+
+    #[test]
+    fn formats_bytes_with_binary_units() {
+        assert_eq!(human(1024), "1.0 KiB");
+        assert_eq!(human(1024 * 1024), "1.0 MiB");
+    }
+
+    #[test]
+    fn classifies_relevant_pci_devices() {
+        assert_eq!(pci_class_label("0x030000"), Some("GPU/display"));
+        assert_eq!(pci_class_label("0x020000"), Some("network"));
+        assert_eq!(pci_class_label("0x060400"), None);
+    }
 }
