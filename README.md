@@ -1,29 +1,46 @@
 # RustShell-Os
 
-RustShell-Os is a minimal, console-first Linux distribution project. Project utilities, system logic, and build orchestration are implemented in Rust.
+RustShell-Os is a console-first Linux distribution foundation. Its project-owned system utilities and build orchestration are written in Rust. It targets Alpine Linux userspace and supports 32-bit x86 and x86_64.
 
-## Architecture
+> **Development status:** the Rust workspace and CI checks are implemented. This repository does not yet publish a bootable ISO. A reproducible Alpine root filesystem, kernel/initramfs integration, bootloader configuration, and end-to-end QEMU boot test remain required before calling this a complete distribution.
 
-### Boot and console
+## Design goals
 
-The system is designed to boot directly into a text TTY with no background desktop session. `rustshell-init` is the PID 1 process. It prepares the essential virtual filesystems (`/proc`, `/sys`, `/dev`, and `/tmp`), sets the hostname to `rustshell`, listens for Linux kernel device uevents over netlink, and supervises an interactive login shell.
+- Boot to a text virtual terminal; do not start a desktop environment at boot.
+- Run `rustshell-init` as PID 1.
+- Provide an on-demand GUI command: `run-gui <application> [arguments...]`.
+- Use Alpine `apk` with runtime architecture detection and repository validation.
+- Keep project-owned utilities and build orchestration in Rust; no project shell scripts, Python build scripts, C source, or Makefiles.
+- Build for `i686-unknown-linux-musl` and `x86_64-unknown-linux-musl`.
 
-### On-demand graphics
+## Components
 
-The planned `run-gui <app>` interface is intended to launch a temporary Wayland kiosk session using Cage, with Xwayland for applications that require X11. The graphical session should run on the active TTY and be torn down when the application exits. The current crate is a minimal launcher entry point; the complete Cage/DRM lifecycle is not implemented yet.
+### `rustshell-init` — PID 1
 
-### Packages and architecture safety
+- Requires PID 1 and refuses to run as an ordinary process.
+- Mounts `/proc`, `/sys`, `/dev`, and `/tmp`.
+- Sets the hostname to `rustshell`.
+- Listens for kernel device uevents over netlink.
+- Starts an available `/bin/nu`, `/bin/ash`, or `/bin/sh` login shell and supervises/reaps child processes.
 
-Alpine Linux `apk` is the package manager. RustShell-Os supports:
+The init process is an early userspace component, not a Linux kernel. A bootable system still needs a kernel, initramfs, root filesystem, and bootloader.
 
-- `i686-unknown-linux-musl` — 32-bit x86; Alpine architecture `x86`.
-- `x86_64-unknown-linux-musl` — 64-bit x86_64; Alpine architecture `x86_64`.
+### `run-gui` — temporary graphical session
 
-`repo-guard` reads the running kernel architecture using the `uname(2)` system call, validates the configured repository URLs, and invokes `apk` with an explicit architecture. It rejects repository URLs containing an explicit conflicting `/x86` or `/x86_64` path segment, and blocks caller-supplied options that could override the architecture or add unvalidated repositories.
+```text
+run-gui <application> [arguments...]
+```
 
-Alpine's normal repository configuration commonly uses base URLs ending in `/main` or `/community`; apk-tools itself appends the selected architecture when retrieving the index. Therefore, pinning apk-tools with `--arch x86` or `--arch x86_64` is the correct enforcement point for standard Alpine mirrors. Explicit architecture-specific URLs are accepted only when they match the running kernel.
+- Requires a controlling terminal and verifies that it is the active Linux virtual terminal.
+- Starts Cage directly, without invoking a shell, and passes the requested application and arguments as separate OS arguments.
+- Uses Cage/wlroots to manage the Wayland compositor and its DRM/KMS session. Xwayland support depends on the Cage/wlroots build and installed runtime packages.
+- Returns the application/compositor exit status. When Cage exits, its session resources are released by the compositor.
 
-Usage:
+Install Cage and the required graphics drivers/runtime packages in the target Alpine root filesystem. The launcher does not itself implement a compositor, DRM driver, or X server.
+
+Set `RUSTSHELL_CAGE` to an alternate Cage executable path if needed.
+
+### `repo-guard` — architecture-locked apk frontend
 
 ```text
 repo-guard detect
@@ -33,38 +50,63 @@ repo-guard apk update
 repo-guard apk add busybox
 ```
 
-Set `RUSTSHELL_APK_REPOSITORIES` to validate and use a non-default repositories file. Package operations should be performed through `repo-guard apk`, not by invoking `apk` directly.
+- Detects the running kernel architecture using `uname(2)`, not the binary's compile target.
+- Maps 32-bit x86 kernel names to Alpine `x86`, and x86_64 to Alpine `x86_64`.
+- Validates active repository entries and rejects explicit conflicting architecture path segments.
+- Invokes apk with an explicit `--arch` and validated repositories file.
+- Blocks caller options that would override architecture or repository selection.
 
-### Build system
+Alpine repository entries normally end in paths such as `/main` or `/community`; apk-tools appends the architecture while retrieving package indexes. The architecture pin therefore belongs in apk's `--arch` option, not in a rewritten mirror URL.
 
-The `xtask` crate is the Rust-native home for future rootfs assembly, ISO generation, and QEMU execution tasks. It currently provides a small workspace task runner.
+Set `RUSTSHELL_APK_REPOSITORIES` to select an alternate repositories file. Package operations in the target system should use `repo-guard apk`, not invoke apk directly.
 
-## Workspace layout
-
-| Path | Purpose |
-| --- | --- |
-| `crates/rustshell-init` | PID 1, virtual filesystem setup, hostname, uevent listener, console shell supervision |
-| `crates/repo-guard` | Runtime architecture detection, repository validation, architecture-pinned apk wrapper |
-| `crates/run-gui` | GUI application launcher entry point |
-| `xtask` | Rust-native build task runner |
-
-## Build targets
-
-- `i686-unknown-linux-musl`
-- `x86_64-unknown-linux-musl`
-
-Install both targets with rustup and check the workspace:
+### `xtask` — Rust-native task runner
 
 ```text
-rustup target add i686-unknown-linux-musl x86_64-unknown-linux-musl
-cargo check --workspace
+cargo xtask help
+cargo xtask check
+cargo xtask test
 ```
 
-GitHub Actions runs the native workspace check and cross-target checks for both musl targets on pushes and pull requests.
+Build orchestration belongs in this crate. Image assembly and QEMU boot tasks are planned but are not yet represented as completed functionality.
 
-## Runtime requirements
+## Workspace
 
-- Linux kernel and root privileges are required for PID 1 operations and mount setup.
-- The assembled root filesystem must provide a supported shell at `/bin/nu`, `/bin/ash`, or `/bin/sh`.
-- The uevent listener requires Linux netlink support; failure to create or bind its socket is reported without preventing the console shell from starting.
-- This repository is the initial userspace/workspace foundation, not yet a complete bootable ISO. A kernel, bootloader, rootfs assembly, and ISO pipeline are still required.
+| Path | Responsibility |
+| --- | --- |
+| `crates/rustshell-init` | PID 1, mounts, hostname, uevents, console shell supervision |
+| `crates/repo-guard` | Runtime architecture detection and apk policy enforcement |
+| `crates/run-gui` | Active-VT Cage launcher |
+| `xtask` | Rust-native developer/build task runner |
+
+## Build and test
+
+Install Rust stable and both musl targets:
+
+```text
+rustup target add x86_64-unknown-linux-musl i686-unknown-linux-musl
+cargo check --workspace
+cargo test --workspace
+cargo check --workspace --target x86_64-unknown-linux-musl
+cargo check --workspace --target i686-unknown-linux-musl
+```
+
+GitHub Actions runs workspace checks and both cross-target checks on pushes and pull requests.
+
+## Runtime prerequisites
+
+- Linux kernel with procfs, sysfs, devtmpfs, netlink uevents, VT, and DRM/KMS support.
+- Root privileges for PID 1 and the required mount operations.
+- A supported shell at `/bin/nu`, `/bin/ash`, or `/bin/sh`.
+- For graphical sessions: Cage built with the required wlroots backends, graphics drivers, and any needed Xwayland packages.
+- A real active virtual terminal; pseudo-terminals and remote SSH sessions are intentionally rejected by `run-gui`.
+
+## What is not finished yet
+
+- Reproducible Alpine rootfs assembly and package manifest.
+- Kernel and initramfs integration.
+- Bootloader configuration and bootable ISO generation.
+- QEMU smoke test that boots the generated image and verifies PID 1 / console login.
+- Hardware testing on both supported architectures.
+
+The current repository is an actively developed userspace foundation, not yet a ready-to-install operating system image.
