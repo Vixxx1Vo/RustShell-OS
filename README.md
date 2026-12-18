@@ -69,10 +69,10 @@ cargo xtask test
 cargo xtask fmt
 ```
 
-Create a bootable ISO from an Alpine minirootfs archive and a matching Linux kernel:
+Create a bootable ISO from an Alpine minirootfs archive. The image builder downloads the pinned upstream Linux source from kernel.org and compiles it locally:
 
 ```text
-cargo xtask image x86_64 alpine-minirootfs.tar.gz vmlinuz-lts
+cargo xtask image x86_64 alpine-minirootfs.tar.gz
 cargo xtask smoke x86_64 target/rustshell-x86_64.iso
 cargo xtask qemu x86_64 target/rustshell-x86_64.iso
 ```
