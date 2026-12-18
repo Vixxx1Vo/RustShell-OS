@@ -47,8 +47,9 @@ Set `RUSTSHELL_APK_REPOSITORIES` to select an alternate repositories file. Use `
 ### `repo-guard pacman` — x86_64-only Arch package frontend
 
 - Available only when the running kernel reports x86_64; 32-bit x86 is rejected before execution.
-- Forwards arguments to an installed `pacman` executable.
-- Pacman packages belong to an Arch-compatible root filesystem, not the Alpine rootfs. The frontend does not convert packages or make glibc-based Arch binaries run natively on Alpine/musl. A dedicated Arch root/container integration is still required before Pacman can install usable applications.
+- The x86_64 ISO builder installs Alpine's native `pacman` package from the Community repository.
+- Forwards arguments to the installed `pacman` executable.
+- Pacman packages belong to an Arch-compatible root filesystem, not the Alpine rootfs. The frontend does not convert packages or make glibc-based Arch binaries run natively on Alpine/musl. A dedicated Arch root/container integration is still required before Pacman can safely install Arch applications.
 
 ### `run-gui` — temporary graphical session
 
