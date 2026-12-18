@@ -392,6 +392,33 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     Ok(image)
 }
 
+fn install_x86_64_pacman(rootfs: &Path) -> Result<(), String> {
+    let apk = rootfs.join("sbin/apk");
+    if !apk.is_file() {
+        return Err(format!(
+            "Alpine minirootfs does not contain {}",
+            apk.display()
+        ));
+    }
+    let repositories = rootfs.join("etc/apk/repositories");
+    let status = Command::new(&apk)
+        .arg("--root")
+        .arg(rootfs)
+        .arg("--arch")
+        .arg("x86_64")
+        .arg("--repositories-file")
+        .arg(&repositories)
+        .args(["add", "pacman"])
+        .status()
+        .map_err(|error| format!("cannot start Alpine apk to install pacman: {error}"))?;
+    if status.success() {
+        println!("Installed Alpine's x86_64 pacman package into the image.");
+        Ok(())
+    } else {
+        Err(format!("installing x86_64 pacman with apk failed: {status}"))
+    }
+}
+
 fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Result<(), String> {
     if !alpine_archive.is_file() {
         return Err(format!(
@@ -462,6 +489,10 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
         .map_err(|e| format!("cannot write Alpine repositories: {e}"))?;
     fs::write(rootfs.join("etc/hostname"), "rustshell\n")
         .map_err(|e| format!("cannot write hostname: {e}"))?;
+
+    if arch == ImageArch::X86_64 {
+        install_x86_64_pacman(&rootfs)?;
+    }
     ensure_directory(&rootfs.join("run"))?;
     ensure_directory(&rootfs.join("tmp"))?;
     ensure_directory(&rootfs.join("dev"))?;
