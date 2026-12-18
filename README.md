@@ -1,6 +1,6 @@
 # RustShell-Os
 
-RustShell-Os is a console-first Linux distribution foundation. Project-owned system utilities and build orchestration are written in Rust. It uses an unmodified upstream Linux kernel from the official kernel.org stable Git repository, Alpine Linux userspace, and supports 32-bit x86 and x86_64.
+RustShell-Os is a console-first Linux distribution foundation. Project-owned system utilities and build orchestration are written in Rust. It uses an unmodified upstream Linux kernel from the official kernel.org stable Git repository, Alpine Linux userspace, and supports x86_64 only.
 
 **Status:** the repository contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, and a Rust-native initramfs/ISO builder. The complete upstream Linux 7.3.9 source tree is now vendored directly in `kernel/linux` as ordinary repository files (not a Git submodule). The image builder reads this local tree. `cargo xtask vendor-kernel` remains available for an intentional future source refresh. Cloning RustShell-OS now provides the kernel source directly and image builds do not contact kernel.org. Kernel compilation and full ISO/QEMU boot validation still need to be run; do not treat the image pipeline as verified until those tests pass.
 
@@ -9,9 +9,9 @@ RustShell-Os is a console-first Linux distribution foundation. Project-owned sys
 - Boot directly to a text virtual terminal; no desktop starts automatically.
 - Run `rustshell-init` as PID 1.
 - Launch a graphical app only on request: `run-gui <application> [arguments...]`.
-- Use Alpine `apk` on both x86 and x86_64. On x86_64, provision an isolated Arch Linux x86_64 root with the official Arch bootstrap and run Arch packages inside that glibc environment.
+- Use Alpine `apk` on x86_64. On x86_64, provision an isolated Arch Linux x86_64 root with the official Arch bootstrap and run Arch packages inside that glibc environment.
 - Keep project-owned userspace utilities and build orchestration in Rust. The upstream Linux kernel is consumed as-is, including its native C source and Kbuild Makefiles.
-- Build for `i686-unknown-linux-musl` and `x86_64-unknown-linux-musl`.
+- Build exclusively for `x86_64-unknown-linux-musl`; 32-bit x86/i686 is unsupported.
 
 ## Components
 
@@ -35,14 +35,14 @@ repo-guard apk add busybox
 ```
 
 - Detects the running kernel architecture using `uname(2)`, not the binary's compile target.
-- Maps 32-bit x86 names to Alpine `x86`, and x86_64 to Alpine `x86_64`.
+- Accepts only x86_64 kernel architecture and selects Alpine `x86_64`.
 - Validates repository entries and rejects explicit conflicting architecture path segments.
 - Invokes apk with an explicit `--arch` and validated repositories file.
 - Blocks caller options that could override architecture or repository selection.
 
 Alpine repository entries normally end in `/main` or `/community`; apk-tools appends the architecture while retrieving package indexes. The architecture pin therefore belongs in apk's `--arch` option, not in a rewritten mirror URL.
 
-Set `RUSTSHELL_APK_REPOSITORIES` to select an alternate repositories file. Use `repo-guard apk` for Alpine package operations on both architectures. Arch compatibility is x86_64-only and uses a separate glibc-based root at `/var/lib/rustshell/arch` (override with `RUSTSHELL_ARCH_ROOT`). Arch packages are never installed into Alpine's musl rootfs. On 32-bit x86, Arch support is deliberately disabled.
+Set `RUSTSHELL_APK_REPOSITORIES` to select an alternate repositories file. Use `repo-guard apk` for Alpine package operations on x86_64. Arch compatibility uses a separate glibc-based root at `/var/lib/rustshell/arch` (override with `RUSTSHELL_ARCH_ROOT`). Arch packages are never installed into Alpine's musl rootfs.
 
 ### Arch Linux application compatibility — x86_64 only
 
@@ -101,7 +101,7 @@ cargo xtask smoke x86_64 target/rustshell-x86_64.iso
 cargo xtask qemu x86_64 target/rustshell-x86_64.iso
 ```
 
-For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs. By default, every image build selects the latest stable kernel.org release. Set `RUSTSHELL_KERNEL_VERSION` to pin a specific upstream release. The resolved version is recorded in `/etc/rustshell/kernel-version` inside the image. The image builder:
+32-bit x86/i686 images are not supported; the image builder accepts only `x86_64`. By default, every image build selects the latest stable kernel.org release. Set `RUSTSHELL_KERNEL_VERSION` to pin a specific upstream release. The resolved version is recorded in `/etc/rustshell/kernel-version` inside the image. The image builder:
 
 1. Cross-builds all Rust workspace binaries for the selected musl target.
 2. Extracts the supplied Alpine minirootfs.
