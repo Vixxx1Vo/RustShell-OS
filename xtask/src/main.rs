@@ -294,41 +294,52 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         return Err("RUSTSHELL_KERNEL_VERSION must contain only digits and dots".to_owned());
     }
 
+    let source = PathBuf::from("kernel/linux");
+    if !source.join("Makefile").is_file() {
+        let status = Command::new("git")
+            .args(["submodule", "update", "--init", "--depth", "1", "--", "kernel/linux"])
+            .status()
+            .map_err(|error| format!("cannot start git to initialize the Linux kernel submodule: {error}"))?;
+        if !status.success() {
+            return Err(format!("Linux kernel submodule initialization failed with {status}; clone RustShell-OS with Git and ensure kernel.org is reachable"));
+        }
+    }
+
+    let current_tag = Command::new("git")
+        .arg("-C").arg(&source)
+        .args(["describe", "--tags", "--exact-match", "HEAD"])
+        .output()
+        .map_err(|error| format!("cannot query checked-out Linux kernel tag: {error}"))?;
+    let expected_tag = format!("v{version}");
+    let checked_out_tag = String::from_utf8_lossy(&current_tag.stdout).trim().to_owned();
+    if !current_tag.status.success() || checked_out_tag != expected_tag {
+        let tag_ref = format!("refs/tags/{expected_tag}");
+        let fetch = Command::new("git")
+            .arg("-C").arg(&source)
+            .args(["fetch", "--depth", "1", "origin"])
+            .arg(&tag_ref)
+            .status()
+            .map_err(|error| format!("cannot fetch Linux {expected_tag} from kernel.org: {error}"))?;
+        if !fetch.success() {
+            return Err(format!("fetching Linux {expected_tag} from kernel.org failed with {fetch}"));
+        }
+        let checkout = Command::new("git")
+            .arg("-C").arg(&source)
+            .args(["checkout", "--detach", "FETCH_HEAD"])
+            .status()
+            .map_err(|error| format!("cannot check out Linux {expected_tag}: {error}"))?;
+        if !checkout.success() {
+            return Err(format!("checking out Linux {expected_tag} failed with {checkout}"));
+        }
+    }
+
+    if !source.join("Makefile").is_file() || !source.join("arch/x86/boot").is_dir() {
+        return Err("kernel/linux does not contain a complete upstream Linux source tree".to_owned());
+    }
+
     let kernel_root = PathBuf::from("target").join("linux-kernel");
     ensure_directory(&kernel_root)?;
-    let archive = kernel_root.join(format!("linux-{version}.tar.xz"));
-    let source = kernel_root.join(format!("linux-{version}"));
     let build = kernel_root.join(format!("build-{version}-{}", arch.as_str()));
-    let major = version.split('.').next().unwrap_or("7");
-    let source_url =
-        format!("https://cdn.kernel.org/pub/linux/kernel/v{major}.x/linux-{version}.tar.xz");
-
-    if !archive.is_file() {
-        let status = Command::new("curl")
-            .args(["--fail", "--location", "--retry", "3", "--output"])
-            .arg(&archive)
-            .arg(&source_url)
-            .status()
-            .map_err(|error| format!("cannot start curl to download upstream Linux: {error}"))?;
-        if !status.success() {
-            return Err(format!("kernel.org source download failed with {status}"));
-        }
-    }
-
-    if !source.is_dir() {
-        let status = Command::new("tar")
-            .arg("-xJf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&kernel_root)
-            .status()
-            .map_err(|error| format!("cannot start tar to extract Linux source: {error}"))?;
-        if !status.success() {
-            return Err(format!(
-                "upstream Linux source extraction failed with {status}"
-            ));
-        }
-    }
 
     let arch_name = match arch {
         ImageArch::X86 => "x86",
@@ -417,7 +428,7 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         ));
     }
     println!(
-        "Built upstream Linux {version} ({}) from kernel.org",
+        "Built upstream Linux {version} ({}) from kernel.org Git submodule",
         arch.as_str()
     );
     Ok(image)
