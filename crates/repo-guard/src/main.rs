@@ -10,23 +10,20 @@ const REPOSITORIES_ENV: &str = "RUSTSHELL_APK_REPOSITORIES";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum AlpineArch {
-    X86,
     X86_64,
 }
 
 impl AlpineArch {
     fn as_str(self) -> &'static str {
         match self {
-            Self::X86 => "x86",
             Self::X86_64 => "x86_64",
         }
     }
 
     fn from_machine(machine: &str) -> Result<Self, String> {
         match machine.trim() {
-            "i386" | "i486" | "i586" | "i686" | "x86" => Ok(Self::X86),
             "x86_64" | "amd64" => Ok(Self::X86_64),
-            other => Err(format!("unsupported machine architecture: {other}")),
+            other => Err(format!("unsupported machine architecture: {other}; RustShell-OS supports x86_64 only")),
         }
     }
 }
@@ -84,7 +81,7 @@ fn validate_repository_url(url: &str, expected: AlpineArch) -> Result<(), String
 
     for segment in path.split('/').filter(|segment| !segment.is_empty()) {
         let segment_arch = match segment {
-            "x86" => Some(AlpineArch::X86),
+            "x86" => return Err(format!("32-bit x86 repositories are not supported: {url}")),
             "x86_64" => Some(AlpineArch::X86_64),
             _ => None,
         };
@@ -259,7 +256,7 @@ fn ensure_architecture(arch: AlpineArch) -> Result<(), String> {
     if pacman_supported(arch) {
         Ok(())
     } else {
-        Err("Arch compatibility is available only on x86_64; use apk on x86".to_owned())
+        Err("Arch compatibility is available only on x86_64".to_owned())
     }
 }
 
@@ -698,13 +695,14 @@ mod tests {
 
     #[test]
     fn recognizes_supported_kernel_architectures() {
-        assert_eq!(AlpineArch::from_machine("i686"), Ok(AlpineArch::X86));
         assert_eq!(AlpineArch::from_machine("x86_64"), Ok(AlpineArch::X86_64));
+        assert_eq!(AlpineArch::from_machine("amd64"), Ok(AlpineArch::X86_64));
+        assert!(AlpineArch::from_machine("i686").is_err());
+        assert!(AlpineArch::from_machine("i386").is_err());
     }
 
     #[test]
-    fn pacman_is_enabled_only_for_x86_64() {
-        assert!(!pacman_supported(AlpineArch::X86));
+    fn pacman_is_enabled_on_x86_64() {
         assert!(pacman_supported(AlpineArch::X86_64));
     }
 
@@ -721,13 +719,6 @@ mod tests {
 
     #[test]
     fn rejects_cross_architecture_repository_paths() {
-        assert!(
-            validate_repository_url(
-                "https://mirror.example/alpine/v3.23/main/x86_64",
-                AlpineArch::X86
-            )
-            .is_err()
-        );
         assert!(
             validate_repository_url(
                 "https://mirror.example/alpine/v3.23/main/x86",
@@ -752,6 +743,13 @@ mod tests {
                 AlpineArch::X86_64
             )
             .is_ok()
+        );
+        assert!(
+            validate_repository_url(
+                "https://mirror.example/alpine/v3.23/main/x86",
+                AlpineArch::X86_64
+            )
+            .is_err()
         );
     }
 }
