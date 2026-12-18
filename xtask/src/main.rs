@@ -433,6 +433,13 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         "CONFIG_SERIAL_8250_CONSOLE=y",
         "CONFIG_MODULES=y",
         "CONFIG_KMOD=y",
+        "CONFIG_PSI=y",
+        "CONFIG_MEMCG=y",
+        "CONFIG_EDAC=y",
+        "CONFIG_EDAC_AMD64=m",
+        "CONFIG_EDAC_GHES=y",
+        "CONFIG_ACPI_APEI=y",
+        "CONFIG_ACPI_APEI_GHES=y",
     ];
     let config_path = build.join(".config");
     let mut config =
@@ -540,6 +547,9 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
         &rootfs.join("usr/bin/repo-guard"),
     )?;
     copy_binary(arch.target(), "run-gui", &rootfs.join("usr/bin/run-gui"))?;
+    for binary in ["rsfetch", "rsdoctor", "rsmem", "rsecc"] {
+        copy_binary(arch.target(), binary, &rootfs.join("usr/bin").join(binary))?;
+    }
 
     let branch = env::var("RUSTSHELL_ALPINE_BRANCH").unwrap_or_else(|_| "v3.25".to_owned());
     let repositories = format!(
