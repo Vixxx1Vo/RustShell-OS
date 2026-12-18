@@ -63,7 +63,6 @@ fn prepare_system() -> io::Result<()> {
     Ok(())
 }
 
-
 fn load_module_for_alias(alias: &str) {
     if alias.is_empty() || alias.contains('\0') {
         return;
