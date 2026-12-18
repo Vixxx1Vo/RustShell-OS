@@ -245,10 +245,14 @@ fn arch_root_path() -> Result<PathBuf, String> {
     Ok(root)
 }
 
-fn arch_root_is_valid(root: &Path) -> bool {
+fn arch_root_is_extracted(root: &Path) -> bool {
     root.join("etc/arch-release").is_file()
         && root.join("usr/bin/pacman").is_file()
         && root.join("usr/lib/ld-linux-x86-64.so.2").exists()
+}
+
+fn arch_root_is_valid(root: &Path) -> bool {
+    arch_root_is_extracted(root) && root.join("var/lib/rustshell-bootstrap-complete").is_file()
 }
 
 fn ensure_architecture(arch: AlpineArch) -> Result<(), String> {
@@ -316,9 +320,9 @@ fn run_arch_command(
     program: &str,
     arguments: &[std::ffi::OsString],
 ) -> Result<ExitCode, String> {
-    if !arch_root_is_valid(root) {
+    if !arch_root_is_extracted(root) {
         return Err(format!(
-            "Arch root is not initialized at {}; run repo-guard arch-bootstrap first",
+            "Arch root is not extracted at {}; run repo-guard arch-bootstrap first",
             root.display()
         ));
     }
@@ -411,66 +415,74 @@ fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
         println!("Arch root is already initialized at {}.", root.display());
         return Ok(());
     }
-    if root.exists()
-        && fs::read_dir(&root)
-            .map_err(|error| format!("cannot inspect {}: {error}", root.display()))?
-            .next()
-            .is_some()
-    {
-        return Err(format!(
-            "refusing to overwrite non-empty directory {}; move it aside or set {}",
-            root.display(),
-            ARCH_ROOT_ENV
-        ));
-    }
-    fs::create_dir_all(&root)
-        .map_err(|error| format!("cannot create Arch root {}: {error}", root.display()))?;
+    if !arch_root_is_extracted(&root) {
+        if root.exists()
+            && fs::read_dir(&root)
+                .map_err(|error| format!("cannot inspect {}: {error}", root.display()))?
+                .next()
+                .is_some()
+        {
+            return Err(format!(
+                "refusing to overwrite incomplete non-empty directory {}; inspect and clear it, or set {}",
+                root.display(),
+                ARCH_ROOT_ENV
+            ));
+        }
+        fs::create_dir_all(&root)
+            .map_err(|error| format!("cannot create Arch root {}: {error}", root.display()))?;
 
-    let archive = env::temp_dir().join(format!(
-        "rustshell-arch-bootstrap-{}.tar.zst",
-        std::process::id()
-    ));
-    let download = Command::new("curl")
-        .args(["--fail", "--location", "--retry", "3", "--output"])
-        .arg(&archive)
-        .arg(ARCH_BOOTSTRAP_URL)
-        .status()
-        .map_err(|error| format!("cannot start curl; install curl with apk first: {error}"))?;
-    if !download.success() {
-        return Err(format!("Arch bootstrap download failed with {download}"));
-    }
-
-    let mut decoder = Command::new("zstd")
-        .args(["-d", "-c"])
-        .arg(&archive)
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("cannot start zstd; install zstd with apk first: {error}"))?;
-    let decoder_stdout = decoder
-        .stdout
-        .take()
-        .ok_or_else(|| "zstd did not provide an output stream".to_owned())?;
-    let extraction = Command::new("tar")
-        .args([
-            "-x",
-            "--numeric-owner",
-            "-f",
-            "-",
-            "--strip-components=1",
-            "-C",
-        ])
-        .arg(&root)
-        .stdin(decoder_stdout)
-        .status()
-        .map_err(|error| format!("cannot start tar to extract Arch bootstrap: {error}"))?;
-    let decoding = decoder
-        .wait()
-        .map_err(|error| format!("cannot wait for zstd: {error}"))?;
-    let _ = fs::remove_file(&archive);
-    if !decoding.success() || !extraction.success() {
-        return Err(format!(
-            "Arch bootstrap extraction failed (zstd: {decoding}, tar: {extraction})"
+        let archive = env::temp_dir().join(format!(
+            "rustshell-arch-bootstrap-{}.tar.zst",
+            std::process::id()
         ));
+        let download = Command::new("curl")
+            .args(["--fail", "--location", "--retry", "3", "--output"])
+            .arg(&archive)
+            .arg(ARCH_BOOTSTRAP_URL)
+            .status()
+            .map_err(|error| format!("cannot start curl; install curl with apk first: {error}"))?;
+        if !download.success() {
+            return Err(format!("Arch bootstrap download failed with {download}"));
+        }
+
+        let mut decoder = Command::new("zstd")
+            .args(["-d", "-c"])
+            .arg(&archive)
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("cannot start zstd; install zstd with apk first: {error}"))?;
+        let decoder_stdout = decoder
+            .stdout
+            .take()
+            .ok_or_else(|| "zstd did not provide an output stream".to_owned())?;
+        let extraction = Command::new("tar")
+            .args([
+                "-x",
+                "--numeric-owner",
+                "-f",
+                "-",
+                "--strip-components=1",
+                "-C",
+            ])
+            .arg(&root)
+            .stdin(decoder_stdout)
+            .status()
+            .map_err(|error| format!("cannot start tar to extract Arch bootstrap: {error}"))?;
+        let decoding = decoder
+            .wait()
+            .map_err(|error| format!("cannot wait for zstd: {error}"))?;
+        let _ = fs::remove_file(&archive);
+        if !decoding.success() || !extraction.success() {
+            return Err(format!(
+                "Arch bootstrap extraction failed (zstd: {decoding}, tar: {extraction})"
+            ));
+        }
+        if !arch_root_is_extracted(&root) {
+            return Err(format!(
+                "downloaded bootstrap did not contain the expected x86_64 Arch root layout at {}",
+                root.display()
+            ));
+        }
     }
     copy_resolver_config(&root)?;
     fs::write(
@@ -478,13 +490,6 @@ fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
         "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch\n",
     )
     .map_err(|error| format!("cannot configure Arch package mirrors: {error}"))?;
-    if !arch_root_is_valid(&root) {
-        return Err(format!(
-            "downloaded bootstrap did not contain the expected x86_64 Arch root layout at {}",
-            root.display()
-        ));
-    }
-
     for (program, args) in [
         ("pacman-key", vec!["--init"]),
         ("pacman-key", vec!["--populate", "archlinux"]),
@@ -499,6 +504,14 @@ fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
             return Err(format!("{program} {:?} failed with {result:?}", args));
         }
     }
+    let completion_marker = root.join("var/lib/rustshell-bootstrap-complete");
+    if let Some(parent) = completion_marker.parent() {
+        fs::create_dir_all(parent).map_err(|error| {
+            format!("cannot create Arch bootstrap marker directory: {error}")
+        })?;
+    }
+    fs::write(&completion_marker, "initialized\n")
+        .map_err(|error| format!("cannot write Arch bootstrap completion marker: {error}"))?;
     println!(
         "Initialized x86_64 Arch root at {}. Run repo-guard pacman -Syu to update it.",
         root.display()
@@ -522,6 +535,10 @@ fn run_arch(arguments: &[std::ffi::OsString], arch: AlpineArch, force_pacman: bo
             return ExitCode::FAILURE;
         }
     };
+    if !arch_root_is_valid(&root) {
+        eprintln!("repo-guard: Arch root is not fully initialized; run repo-guard arch-bootstrap first");
+        return ExitCode::FAILURE;
+    }
     if force_pacman {
         return match run_arch_command(&root, "pacman", arguments) {
             Ok(status) => status,
