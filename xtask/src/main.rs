@@ -281,156 +281,99 @@ fn latest_stable_kernel_version() -> Result<String, String> {
     Ok(version)
 }
 
-fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
-    let version = match env::var("RUSTSHELL_KERNEL_VERSION") {
-        Ok(version) => version,
-        Err(_) => latest_stable_kernel_version()?,
-    };
-    if version.is_empty()
-        || !version
-            .chars()
-            .all(|character| character.is_ascii_digit() || character == '.')
-    {
-        return Err("RUSTSHELL_KERNEL_VERSION must contain only digits and dots".to_owned());
+fn kernel_source_version(source: &Path) -> Result<String, String> {
+    let makefile = fs::read_to_string(source.join("Makefile"))
+        .map_err(|error| format!("cannot read local Linux Makefile: {error}"))?;
+    let mut fields = [None, None, None];
+    for line in makefile.lines() {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let index = match key.trim() { "VERSION" => 0, "PATCHLEVEL" => 1, "SUBLEVEL" => 2, _ => continue };
+        fields[index] = Some(value.trim().to_owned());
     }
+    if fields.iter().any(Option::is_none) {
+        return Err("kernel/linux/Makefile is not a complete upstream Linux source tree".to_owned());
+    }
+    Ok(fields.into_iter().map(Option::unwrap).collect::<Vec<_>>().join("."))
+}
 
+fn vendor_kernel_source() -> Result<(), String> {
+    let version = latest_stable_kernel_version()?;
+    let major = version.split('.').next().ok_or_else(|| "invalid kernel version".to_owned())?;
+    let archive_name = format!("linux-{version}.tar.xz");
+    let archive_url = format!("https://cdn.kernel.org/pub/linux/kernel/v{major}.x/{archive_name}");
+    let staging = PathBuf::from("target/kernel-vendor");
+    if staging.exists() { fs::remove_dir_all(&staging).map_err(|e| e.to_string())?; }
+    ensure_directory(&staging)?;
+    let archive = staging.join(&archive_name);
+    let status = Command::new("curl").args(["--fail", "--location", "--retry", "3", "--output"])
+        .arg(&archive).arg(&archive_url).status()
+        .map_err(|e| format!("cannot start curl for Linux {version}: {e}"))?;
+    if !status.success() { return Err(format!("kernel.org download failed: {status}")); }
+    let status = Command::new("tar").arg("-xJf").arg(&archive).arg("-C").arg(&staging).status()
+        .map_err(|e| format!("cannot start tar: {e}"))?;
+    if !status.success() { return Err(format!("Linux archive extraction failed: {status}")); }
+    let extracted = staging.join(format!("linux-{version}"));
+    if !extracted.join("Makefile").is_file() || !extracted.join("arch/x86/boot").is_dir() {
+        return Err("archive does not contain a complete Linux source tree".to_owned());
+    }
+    let destination = PathBuf::from("kernel/linux");
+    if destination.exists() { fs::remove_dir_all(&destination).map_err(|e| format!("cannot replace kernel/linux: {e}"))?; }
+    fs::rename(&extracted, &destination).map_err(|e| format!("cannot install Linux source: {e}"))?;
+    let installed = kernel_source_version(&destination)?;
+    if installed != version { return Err(format!("version mismatch: expected {version}, found {installed}")); }
+    println!("Linux {version} is now a normal local directory at kernel/linux.");
+    println!("Commit kernel/linux to Git; subsequent builds will not need kernel.org.");
+    Ok(())
+}
+
+fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     let source = PathBuf::from("kernel/linux");
     if !source.join("Makefile").is_file() {
-        let status = Command::new("git")
-            .args(["submodule", "update", "--init", "--depth", "1", "--", "kernel/linux"])
-            .status()
-            .map_err(|error| format!("cannot start git to initialize the Linux kernel submodule: {error}"))?;
-        if !status.success() {
-            return Err(format!("Linux kernel submodule initialization failed with {status}; clone RustShell-OS with Git and ensure kernel.org is reachable"));
+        return Err("full Linux source is absent. Run 'cargo xtask vendor-kernel' once, then commit kernel/linux. Image builds never download or initialize kernel sources.".to_owned());
+    }
+    let version = kernel_source_version(&source)?;
+    if let Ok(requested) = env::var("RUSTSHELL_KERNEL_VERSION") {
+        if requested != version {
+            return Err(format!("requested Linux {requested}, but local kernel/linux contains {version}"));
         }
     }
-
-    let current_tag = Command::new("git")
-        .arg("-C").arg(&source)
-        .args(["describe", "--tags", "--exact-match", "HEAD"])
-        .output()
-        .map_err(|error| format!("cannot query checked-out Linux kernel tag: {error}"))?;
-    let expected_tag = format!("v{version}");
-    let checked_out_tag = String::from_utf8_lossy(&current_tag.stdout).trim().to_owned();
-    if !current_tag.status.success() || checked_out_tag != expected_tag {
-        let tag_ref = format!("refs/tags/{expected_tag}");
-        let fetch = Command::new("git")
-            .arg("-C").arg(&source)
-            .args(["fetch", "--depth", "1", "origin"])
-            .arg(&tag_ref)
-            .status()
-            .map_err(|error| format!("cannot fetch Linux {expected_tag} from kernel.org: {error}"))?;
-        if !fetch.success() {
-            return Err(format!("fetching Linux {expected_tag} from kernel.org failed with {fetch}"));
-        }
-        let checkout = Command::new("git")
-            .arg("-C").arg(&source)
-            .args(["checkout", "--detach", "FETCH_HEAD"])
-            .status()
-            .map_err(|error| format!("cannot check out Linux {expected_tag}: {error}"))?;
-        if !checkout.success() {
-            return Err(format!("checking out Linux {expected_tag} failed with {checkout}"));
-        }
-    }
-
-    if !source.join("Makefile").is_file() || !source.join("arch/x86/boot").is_dir() {
-        return Err("kernel/linux does not contain a complete upstream Linux source tree".to_owned());
-    }
-
-    let kernel_root = PathBuf::from("target").join("linux-kernel");
+    let kernel_root = PathBuf::from("target/linux-kernel");
     ensure_directory(&kernel_root)?;
     let build = kernel_root.join(format!("build-{version}-{}", arch.as_str()));
-
-    let arch_name = match arch {
-        ImageArch::X86 => "x86",
-        ImageArch::X86_64 => "x86_64",
-    };
-    let config_target = match arch {
-        ImageArch::X86 => "i386_defconfig",
-        ImageArch::X86_64 => "x86_64_defconfig",
-    };
+    let arch_name = match arch { ImageArch::X86 => "x86", ImageArch::X86_64 => "x86_64" };
+    let config_target = match arch { ImageArch::X86 => "i386_defconfig", ImageArch::X86_64 => "x86_64_defconfig" };
     ensure_directory(&build)?;
     let make = |arguments: &[&OsStr], label: &str| -> Result<(), String> {
-        let status = Command::new("make")
-            .arg("-C")
-            .arg(&source)
-            .arg(format!("O={}", build.display()))
-            .arg(format!("ARCH={arch_name}"))
-            .args(arguments)
-            .status()
-            .map_err(|error| format!("cannot start make for {label}: {error}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("{label} failed with {status}"))
-        }
+        let status = Command::new("make").arg("-C").arg(&source)
+            .arg(format!("O={}", build.display())).arg(format!("ARCH={arch_name}"))
+            .args(arguments).status().map_err(|e| format!("cannot start make for {label}: {e}"))?;
+        if status.success() { Ok(()) } else { Err(format!("{label} failed with {status}")) }
     };
-
-    if !build.join(".config").is_file() {
-        make(&[OsStr::new(config_target)], "upstream kernel defconfig")?;
-    }
-
-    let required_config = [
-        "CONFIG_BLK_DEV_INITRD=y",
-        "CONFIG_DEVTMPFS=y",
-        "CONFIG_DEVTMPFS_MOUNT=y",
-        "CONFIG_PROC_FS=y",
-        "CONFIG_SYSFS=y",
-        "CONFIG_TMPFS=y",
-        "CONFIG_UNIX=y",
-        "CONFIG_INET=y",
-        "CONFIG_PCI=y",
-        "CONFIG_USB_SUPPORT=y",
-        "CONFIG_VT=y",
-        "CONFIG_VT_CONSOLE=y",
-        "CONFIG_SERIAL_8250=y",
-        "CONFIG_SERIAL_8250_CONSOLE=y",
-        "CONFIG_MODULES=y",
-        "CONFIG_KMOD=y",
+    if !build.join(".config").is_file() { make(&[OsStr::new(config_target)], "kernel defconfig")?; }
+    let required = [
+        "CONFIG_BLK_DEV_INITRD=y", "CONFIG_DEVTMPFS=y", "CONFIG_DEVTMPFS_MOUNT=y",
+        "CONFIG_PROC_FS=y", "CONFIG_SYSFS=y", "CONFIG_TMPFS=y", "CONFIG_UNIX=y",
+        "CONFIG_INET=y", "CONFIG_PCI=y", "CONFIG_USB_SUPPORT=y", "CONFIG_VT=y",
+        "CONFIG_VT_CONSOLE=y", "CONFIG_SERIAL_8250=y", "CONFIG_SERIAL_8250_CONSOLE=y",
+        "CONFIG_MODULES=y", "CONFIG_KMOD=y",
     ];
     let config_path = build.join(".config");
-    let mut config = fs::read_to_string(&config_path)
-        .map_err(|error| format!("cannot read kernel config: {error}"))?;
-    for setting in required_config {
+    let mut config = fs::read_to_string(&config_path).map_err(|e| format!("cannot read kernel config: {e}"))?;
+    for setting in required {
         let key = setting.split('=').next().unwrap_or_default();
-        let mut lines = config
-            .lines()
-            .filter(|line| {
-                !line.starts_with(&format!("{key}="))
-                    && !line.starts_with(&format!("# {key} is not set"))
-            })
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        lines.push(setting.to_owned());
-        config = format!("{}\n", lines.join("\n"));
+        let lines = config.lines().filter(|line| !line.starts_with(&format!("{key}="))
+            && !line.starts_with(&format!("# {key} is not set"))).map(str::to_owned);
+        config = format!("{}{}\n", lines.collect::<Vec<_>>().join("\n"), if config.is_empty() { "" } else { "\n" });
+        config.push_str(setting);
     }
-    fs::write(&config_path, config)
-        .map_err(|error| format!("cannot write required kernel options: {error}"))?;
-    make(
-        &[OsStr::new("olddefconfig")],
-        "upstream kernel olddefconfig",
-    )?;
-
-    let jobs = std::thread::available_parallelism()
-        .map(usize::from)
-        .unwrap_or(2)
-        .to_string();
-    make(
-        &[OsStr::new("-j"), OsStr::new(&jobs), OsStr::new("bzImage")],
-        "building vanilla upstream Linux bzImage",
-    )?;
-
+    config.push('\n');
+    fs::write(&config_path, config).map_err(|e| format!("cannot write kernel config: {e}"))?;
+    make(&[OsStr::new("olddefconfig")], "kernel olddefconfig")?;
+    let jobs = std::thread::available_parallelism().map(usize::from).unwrap_or(2).to_string();
+    make(&[OsStr::new("-j"), OsStr::new(&jobs), OsStr::new("bzImage")], "building upstream Linux bzImage")?;
     let image = build.join("arch/x86/boot/bzImage");
-    if !image.is_file() {
-        return Err(format!(
-            "upstream kernel build completed without expected image: {}",
-            image.display()
-        ));
-    }
-    println!(
-        "Built upstream Linux {version} ({}) from kernel.org Git submodule",
-        arch.as_str()
-    );
+    if !image.is_file() { return Err(format!("kernel build produced no {}", image.display())); }
+    println!("Built local upstream Linux {version} ({}) without fetching source.", arch.as_str());
     Ok(image)
 }
 
@@ -668,14 +611,16 @@ fn print_help() {
     println!("  cargo xtask check");
     println!("  cargo xtask test");
     println!("  cargo xtask fmt");
+    println!("  cargo xtask vendor-kernel");
     println!("  cargo xtask image <x86|x86_64> <alpine-minirootfs.tar.gz> [output.iso]");
     println!("  cargo xtask qemu <x86|x86_64> <image.iso>");
     println!("  cargo xtask smoke <x86|x86_64> <image.iso>");
     println!();
     println!("Image prerequisites: curl, tar, make, a C toolchain, grub-mkrescue, xorriso,");
     println!("and an Alpine minirootfs archive for the selected architecture.");
-    println!("The kernel is downloaded from kernel.org and built from unpatched upstream source.");
-    println!("Set RUSTSHELL_KERNEL_VERSION to pin another upstream release (default 7.3.9).");
+    println!("Run vendor-kernel once to import kernel.org stable source into kernel/linux.");
+    println!("Image builds use only local kernel/linux sources and never fetch the kernel.");
+    println!("RUSTSHELL_KERNEL_VERSION optionally asserts the local source version.");
     println!("Set RUSTSHELL_ALPINE_BRANCH to override the default Alpine branch (v3.25).");
     println!("Set RUSTSHELL_CARGO to use a cross-compilation frontend such as cross.");
     println!("No shell scripts or Makefiles are used by the build system.");
@@ -703,6 +648,10 @@ fn execute() -> Result<(), String> {
                 return Err("cargo xtask fmt accepts no extra arguments".to_owned());
             }
             run_cargo(&["fmt", "--all", "--", "--check"], "format check")
+        }
+        "vendor-kernel" => {
+            if args.next().is_some() { return Err("vendor-kernel accepts no extra arguments".to_owned()); }
+            vendor_kernel_source()
         }
         "image" => {
             let arch = args
