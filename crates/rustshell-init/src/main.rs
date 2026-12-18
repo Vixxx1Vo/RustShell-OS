@@ -51,6 +51,88 @@ fn prepare_system() -> io::Result<()> {
     Ok(())
 }
 
+fn start_uevent_listener() {
+    if let Err(error) = thread::Builder::new()
+        .name("uevent-listener".to_owned())
+        .spawn(listen_for_uevents)
+    {
+        eprintln!("rustshell-init: cannot start uevent listener: {error}");
+    }
+}
+
+fn listen_for_uevents() {
+    // Linux NETLINK_KOBJECT_UEVENT protocol number.
+    const NETLINK_KOBJECT_UEVENT: libc::c_int = 15;
+
+    let socket = unsafe {
+        libc::socket(
+            libc::AF_NETLINK,
+            libc::SOCK_DGRAM | libc::SOCK_CLOEXEC,
+            NETLINK_KOBJECT_UEVENT,
+        )
+    };
+
+    if socket < 0 {
+        eprintln!("rustshell-init: netlink socket failed: {}", io::Error::last_os_error());
+        return;
+    }
+
+    let mut address: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
+    address.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+    address.nl_pid = 0;
+    address.nl_groups = 1;
+
+    let bind_result = unsafe {
+        libc::bind(
+            socket,
+            (&address as *const libc::sockaddr_nl).cast(),
+            std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
+        )
+    };
+
+    if bind_result < 0 {
+        eprintln!("rustshell-init: netlink bind failed: {}", io::Error::last_os_error());
+        unsafe { libc::close(socket) };
+        return;
+    }
+
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let count = unsafe {
+            libc::recv(socket, buffer.as_mut_ptr().cast(), buffer.len(), 0)
+        };
+
+        if count < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            eprintln!("rustshell-init: netlink receive failed: {error}");
+            thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+
+        if count == 0 {
+            continue;
+        }
+
+        let mut action = "unknown";
+        let mut device = "unknown";
+        for field in buffer[..count as usize].split(|byte| *byte == 0) {
+            let Ok(field) = std::str::from_utf8(field) else {
+                continue;
+            };
+            if let Some(value) = field.strip_prefix("ACTION=") {
+                action = value;
+            } else if let Some(value) = field.strip_prefix("DEVPATH=") {
+                device = value;
+            }
+        }
+
+        eprintln!("rustshell-init: uevent action={action} devpath={device}");
+    }
+}
+
 fn choose_shell() -> Option<&'static str> {
     ["/bin/nu", "/bin/ash", "/bin/sh"]
         .into_iter()
@@ -58,9 +140,7 @@ fn choose_shell() -> Option<&'static str> {
 }
 
 fn start_shell(path: &str) -> io::Result<Child> {
-    Command::new(path)
-        .arg("--login")
-        .spawn()
+    Command::new(path).arg("--login").spawn()
 }
 
 fn supervise_shell(path: &str) -> ! {
@@ -111,6 +191,8 @@ fn main() {
             thread::sleep(Duration::from_secs(3600));
         }
     }
+
+    start_uevent_listener();
 
     match choose_shell() {
         Some(path) => supervise_shell(path),
