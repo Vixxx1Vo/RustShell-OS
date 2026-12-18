@@ -67,18 +67,26 @@ jobs:
 
   vendor-kernel-source:
     name: Import full Linux source into repository
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('kernel/linux/Makefile') == ''
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+      - name: Check whether kernel source is already vendored
+        id: kernel-source
+        run: |
+          if [ -f kernel/linux/Makefile ]; then echo "vendored=true" >> "$GITHUB_OUTPUT"; else echo "vendored=false" >> "$GITHUB_OUTPUT"; fi
       - name: Install Rust
+        if: steps.kernel-source.outputs.vendored == 'false'
         uses: dtolnay/rust-toolchain@stable
       - name: Format Rust source
+        if: steps.kernel-source.outputs.vendored == 'false'
         run: cargo fmt --all
       - name: Download and unpack latest stable Linux source
+        if: steps.kernel-source.outputs.vendored == 'false'
         run: cargo run -p xtask -- vendor-kernel
       - name: Replace Git submodule with ordinary source directory
+        if: steps.kernel-source.outputs.vendored == 'false'
         run: |
           git rm --cached -f kernel/linux
           git rm -f .gitmodules
