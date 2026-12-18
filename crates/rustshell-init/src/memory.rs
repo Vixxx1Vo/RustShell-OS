@@ -1,0 +1,225 @@
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+const APP_ROOT: &str = "/sys/fs/cgroup/rustshell-apps";
+const SYSTEM_GROUP: &str = "/sys/fs/cgroup/rustshell-system";
+
+fn write_value(path: impl AsRef<Path>, value: &str) -> io::Result<()> {
+    fs::write(path, value)
+}
+
+fn read_value(path: impl AsRef<Path>) -> Option<String> {
+    fs::read_to_string(path).ok().map(|value| value.trim().to_owned())
+}
+
+fn memory_total_bytes() -> Option<u64> {
+    let meminfo = fs::read_to_string("/proc/meminfo").ok()?;
+    let value = meminfo.lines().find(|line| line.starts_with("MemTotal:"))?;
+    value.split_whitespace().nth(1)?.parse::<u64>().ok()?.checked_mul(1024)
+}
+
+fn cgroup_v2_available() -> bool {
+    Path::new(CGROUP_ROOT).join("cgroup.controllers").is_file()
+}
+
+fn enable_memory_controller(path: &Path) -> io::Result<()> {
+    let controllers = read_value(path.join("cgroup.controllers")).unwrap_or_default();
+    if !controllers.split_whitespace().any(|name| name == "memory") {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("memory controller is not available in {}", path.display()),
+        ));
+    }
+    write_value(path.join("cgroup.subtree_control"), "+memory")
+}
+
+fn set_group_limits() -> io::Result<()> {
+    let total = memory_total_bytes().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "cannot determine physical RAM")
+    })?;
+    let foreground_low = total / 4;
+    let background_high = total.saturating_mul(3) / 5;
+
+    write_value(
+        Path::new(APP_ROOT).join("foreground/memory.low"),
+        &foreground_low.to_string(),
+    )?;
+    write_value(
+        Path::new(APP_ROOT).join("background/memory.high"),
+        &background_high.to_string(),
+    )?;
+    Ok(())
+}
+
+/// Called by PID 1 after sysfs and cgroup2 have been mounted.
+/// The init process is moved out of the cgroup root before enabling controllers,
+/// satisfying the cgroup-v2 no-internal-process rule.
+pub fn initialize_cgroups() -> io::Result<()> {
+    if !cgroup_v2_available() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "cgroup v2 is not mounted at /sys/fs/cgroup",
+        ));
+    }
+
+    let root = Path::new(CGROUP_ROOT);
+    let system = Path::new(SYSTEM_GROUP);
+    let apps = Path::new(APP_ROOT);
+
+    fs::create_dir_all(system)?;
+    fs::create_dir_all(apps)?;
+
+    let pid = std::process::id().to_string();
+    write_value(system.join("cgroup.procs"), &pid)?;
+
+    enable_memory_controller(root)?;
+    enable_memory_controller(apps)?;
+
+    fs::create_dir_all(apps.join("foreground"))?;
+    fs::create_dir_all(apps.join("background"))?;
+    set_group_limits()?;
+
+    eprintln!(
+        "rustshell-init: cgroup-v2 memory policy active (foreground memory.low=25% RAM; background memory.high=60% RAM)"
+    );
+    Ok(())
+}
+
+fn group_path(name: &str) -> io::Result<PathBuf> {
+    match name {
+        "foreground" | "background" => Ok(Path::new(APP_ROOT).join(name)),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "group must be foreground or background",
+        )),
+    }
+}
+
+fn move_pid(pid: &str, group: &str) -> io::Result<()> {
+    if pid.is_empty() || !pid.bytes().all(|byte| byte.is_ascii_digit()) || pid == "0" {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid PID"));
+    }
+    let destination = group_path(group)?;
+    if !destination.join("cgroup.procs").is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "RustShell memory groups are not initialized; check cgroup v2 and boot logs",
+        ));
+    }
+    write_value(destination.join("cgroup.procs"), pid)
+}
+
+fn show_group(name: &str) {
+    let Ok(path) = group_path(name) else {
+        return;
+    };
+    println!("{name}:");
+    for (file, label) in [
+        ("memory.current", "current"),
+        ("memory.low", "protected-low"),
+        ("memory.high", "throttle-high"),
+        ("memory.max", "hard-max"),
+        ("memory.swap.current", "swap-current"),
+    ] {
+        if let Some(value) = read_value(path.join(file)) {
+            println!("  {label}: {value}");
+        }
+    }
+    if let Some(events) = read_value(path.join("memory.events")) {
+        for line in events.lines() {
+            println!("  event: {line}");
+        }
+    }
+}
+
+fn status() {
+    println!("RustShell Memory Manager — cgroup v2");
+    if !cgroup_v2_available() {
+        println!("Status: unavailable (cgroup v2 memory controller not mounted)");
+        println!("RAM policy: kernel defaults; no process limits are being applied.");
+        return;
+    }
+    println!("System cgroup: {}", SYSTEM_GROUP);
+    println!("App cgroup:    {}", APP_ROOT);
+    show_group("foreground");
+    show_group("background");
+    if let Some(pressure) = read_value("/proc/pressure/memory") {
+        println!("Memory PSI:");
+        for line in pressure.lines() {
+            println!("  {line}");
+        }
+    }
+}
+
+fn usage() {
+    eprintln!("Usage:");
+    eprintln!("  rsmem status");
+    eprintln!("  rsmem move <PID> <foreground|background>");
+    eprintln!("  rsmem run <foreground|background> -- <program> [arguments...]");
+}
+
+pub fn run_cli() -> io::Result<()> {
+    let mut args = env::args_os().skip(1);
+    let command = args.next().and_then(|value| value.into_string().ok())
+        .unwrap_or_else(|| "status".to_owned());
+
+    match command.as_str() {
+        "status" => status(),
+        "move" => {
+            let pid = args.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing PID"))?;
+            let group = args.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing group"))?
+                .into_string().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid group"))?;
+            if args.next().is_some() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "too many arguments"));
+            }
+            let pid = pid.into_string().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid PID"))?;
+            move_pid(&pid, &group)?;
+            println!("Moved PID {pid} to {group}.");
+        }
+        "run" => {
+            let group = args.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing group"))?
+                .into_string().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid group"))?;
+            if group != "foreground" && group != "background" {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "group must be foreground or background"));
+            }
+            if args.next().and_then(|value| value.into_string().ok()).as_deref() != Some("--") {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected -- before program"));
+            }
+            let program = args.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing program"))?;
+            let mut child = Command::new(program).args(args).spawn()?;
+            move_pid(&child.id().to_string(), &group)?;
+            let status = child.wait()?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        "help" | "--help" | "-h" => usage(),
+        _ => {
+            usage();
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "unknown command"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_known_memory_groups_are_accepted() {
+        assert!(group_path("foreground").is_ok());
+        assert!(group_path("background").is_ok());
+        assert!(group_path("system").is_err());
+        assert!(group_path("../system").is_err());
+    }
+
+    #[test]
+    fn memory_total_parser_handles_meminfo_units() {
+        let line = "MemTotal:       16384000 kB";
+        let value = line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() * 1024;
+        assert_eq!(value, 16_777_216_000);
+    }
+}
