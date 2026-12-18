@@ -66,7 +66,7 @@ run-gui repo-guard arch /usr/bin/firefox
 - The current system boots from an initramfs-based live image. The Arch root is therefore volatile and will be lost on reboot until persistent storage is implemented.
 - Arch support is disabled on 32-bit x86.
 
-The bootstrap requires network access and the host-side `curl`, `zstd`, and GNU-compatible `tar` utilities. If bootstrap fails partway through, inspect the configured Arch root before retrying; the command refuses to overwrite a non-empty incomplete directory.
+The bootstrap requires network access and the host-side `curl`, `zstd`, and GNU-compatible `tar` utilities. If extraction fails and leaves an incomplete directory, inspect and remove that directory before retrying. If extraction completed but keyring or mirror initialization failed, rerunning `arch-bootstrap` resumes initialization without downloading the archive again.
 
 ### `run-gui` — temporary graphical session
 
