@@ -32,7 +32,15 @@ fn memory_total_bytes() -> Option<u64> {
 }
 
 fn cgroup_v2_available() -> bool {
-    Path::new(CGROUP_ROOT).join("cgroup.controllers").is_file()
+    let mounted = fs::read_to_string("/proc/mounts")
+        .map(|mounts| {
+            mounts.lines().any(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                fields.get(1) == Some(&CGROUP_ROOT) && fields.get(2) == Some(&"cgroup2")
+            })
+        })
+        .unwrap_or(false);
+    mounted && Path::new(CGROUP_ROOT).join("cgroup.controllers").is_file()
 }
 
 fn enable_memory_controller(path: &Path) -> io::Result<()> {
@@ -40,7 +48,11 @@ fn enable_memory_controller(path: &Path) -> io::Result<()> {
     if !controllers.split_whitespace().any(|name| name == "memory") {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            format!("memory controller is not available in {}", path.display()),
+            format!(
+                "memory controller is not available in {} (available: {})",
+                path.display(),
+                controllers
+            ),
         ));
     }
     write_value(path.join("cgroup.subtree_control"), "+memory")
