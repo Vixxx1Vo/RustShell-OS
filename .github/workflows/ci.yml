@@ -104,7 +104,7 @@ jobs:
       - name: Check whether kernel source is already vendored
         id: kernel-source
         run: |
-          if [ -f kernel/linux/Makefile ]; then echo "vendored=true" >> "$GITHUB_OUTPUT"; else echo "vendored=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -f kernel/linux/Makefile ] && [ -f kernel/linux/drivers/nvme/target/Kconfig ]; then echo "vendored=true" >> "$GITHUB_OUTPUT"; else echo "vendored=false" >> "$GITHUB_OUTPUT"; fi
       - name: Install Rust
         if: steps.kernel-source.outputs.vendored == 'false'
         uses: dtolnay/rust-toolchain@stable
@@ -118,8 +118,9 @@ jobs:
         if: steps.kernel-source.outputs.vendored == 'false'
         run: |
           git rm --cached -f kernel/linux
-          git rm -f .gitmodules
-          git add kernel/linux xtask/src/main.rs Cargo.lock
+          if [ -f .gitmodules ]; then git rm -f .gitmodules; fi
+          git add -f kernel/linux
+          git add xtask/src/main.rs Cargo.lock
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Vendor complete upstream Linux kernel source"
