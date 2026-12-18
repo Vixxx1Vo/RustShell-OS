@@ -498,10 +498,13 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
     fs::write(rootfs.join("etc/apk/repositories"), repositories)
         .map_err(|e| format!("cannot write Alpine repositories: {e}"))?;
     fs::write(rootfs.join("etc/hostname"), "rustshell\n")
-    ensure_directory(&rootfs.join("etc/rustshell"))?;
-    fs::write(rootfs.join("etc/rustshell/kernel-version"), format!("{kernel_version}\\n"))
-        .map_err(|e| format!("cannot write kernel version metadata: {e}"))?;
         .map_err(|e| format!("cannot write hostname: {e}"))?;
+    ensure_directory(&rootfs.join("etc/rustshell"))?;
+    fs::write(
+        rootfs.join("etc/rustshell/kernel-version"),
+        format!("{kernel_version}\n"),
+    )
+    .map_err(|e| format!("cannot write kernel version metadata: {e}"))?;
 
     ensure_directory(&rootfs.join("run"))?;
     ensure_directory(&rootfs.join("tmp"))?;
