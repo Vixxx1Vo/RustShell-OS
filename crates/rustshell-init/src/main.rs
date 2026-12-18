@@ -5,8 +5,8 @@ use std::process::{Child, Command};
 use std::thread;
 use std::time::Duration;
 
-use rustix::mount::{mount, MountFlags};
-use rustix::process::{wait, Pid, WaitOptions};
+use rustix::mount::{MountFlags, mount};
+use rustix::process::{Pid, WaitOptions, wait};
 use rustix::system::sethostname;
 
 fn mount_fs(target: &str, filesystem: &str, data: Option<&str>) -> io::Result<()> {
@@ -77,7 +77,10 @@ fn listen_for_uevents() {
     };
 
     if socket < 0 {
-        eprintln!("rustshell-init: netlink socket failed: {}", io::Error::last_os_error());
+        eprintln!(
+            "rustshell-init: netlink socket failed: {}",
+            io::Error::last_os_error()
+        );
         return;
     }
 
@@ -95,16 +98,17 @@ fn listen_for_uevents() {
     };
 
     if bind_result < 0 {
-        eprintln!("rustshell-init: netlink bind failed: {}", io::Error::last_os_error());
+        eprintln!(
+            "rustshell-init: netlink bind failed: {}",
+            io::Error::last_os_error()
+        );
         unsafe { libc::close(socket) };
         return;
     }
 
     let mut buffer = [0_u8; 8192];
     loop {
-        let count = unsafe {
-            libc::recv(socket, buffer.as_mut_ptr().cast(), buffer.len(), 0)
-        };
+        let count = unsafe { libc::recv(socket, buffer.as_mut_ptr().cast(), buffer.len(), 0) };
 
         if count < 0 {
             let error = io::Error::last_os_error();
