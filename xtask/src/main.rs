@@ -461,6 +461,9 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         ImageArch::X86_64 => "x86_64_defconfig",
     };
     ensure_directory(&build)?;
+    let build = build
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve kernel build directory: {error}"))?;
     let make = |arguments: &[&OsStr], label: &str| -> Result<(), String> {
         let status = Command::new("make")
             .arg("-C")
