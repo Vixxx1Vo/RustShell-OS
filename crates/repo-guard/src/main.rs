@@ -424,6 +424,10 @@ fn configure_arch_pacman(root: &Path) -> Result<(), String> {
         let mut lines = Vec::new();
         let mut found_options = false;
         for line in contents.lines() {
+            if line.trim() == "CheckSpace" {
+                lines.push("# CheckSpace disabled: pacman runs in a chroot whose / is not a mount point.".to_owned());
+                continue;
+            }
             lines.push(line.to_owned());
             if line.trim() == "[options]" {
                 lines.push(cache_setting.to_owned());
