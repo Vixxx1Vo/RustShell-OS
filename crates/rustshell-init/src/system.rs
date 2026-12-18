@@ -217,6 +217,7 @@ fn pci_class_label(class: &str) -> Option<&'static str> {
         "0x0300" | "0x0302" | "0x0380" => Some("GPU/display"),
         "0x0200" | "0x0280" => Some("network"),
         "0x0100" | "0x0106" | "0x0108" => Some("storage"),
+        "0x0403" => Some("audio"),
         "0x0c03" => Some("USB controller"),
         _ => None,
     }
@@ -623,6 +624,9 @@ fn check_block_devices() -> (usize, usize) {
 fn check_files() -> (usize, usize) {
     let paths = [
         ("/etc/os-release", true),
+        ("/etc/passwd", true),
+        ("/etc/group", true),
+        ("/etc/apk/repositories", true),
         ("/proc/cpuinfo", true),
         ("/proc/meminfo", true),
         ("/proc/mounts", true),
@@ -631,7 +635,12 @@ fn check_files() -> (usize, usize) {
         ("/dev/null", true),
         ("/dev/console", false),
         ("/lib/firmware", false),
-        ("/sbin/rustshell-init", false),
+        ("/lib/modules", true),
+        ("/sbin/rustshell-init", true),
+        ("/usr/bin/rsfetch", true),
+        ("/usr/bin/rsdoctor", true),
+        ("/usr/bin/rsmem", true),
+        ("/usr/bin/rsecc", true),
     ];
     let mut checked = 0;
     let mut errors = 0;
@@ -656,8 +665,38 @@ fn check_files() -> (usize, usize) {
         }
     }
 
+    let module_index = PathBuf::from("/lib/modules")
+        .join(kernel())
+        .join("modules.dep");
+    match fs::metadata(&module_index) {
+        Ok(_) => println!("[ OK ] Kernel module index: {}", module_index.display()),
+        Err(error) => {
+            errors += 1;
+            println!("[FAIL] Kernel module index: {}: {error}", module_index.display());
+        }
+    }
+
+    if let Some(filesystems) = command_output("df", &["-hP"]) {
+        println!("[INFO] Filesystem capacity (human-readable):");
+        for line in filesystems.lines().take(12) {
+            println!("  {line}");
+        }
+    } else {
+        println!("[INFO] Filesystem capacity: df unavailable");
+    }
+    if let Some(inodes) = command_output("df", &["-iP"]) {
+        println!("[INFO] Filesystem inode usage:");
+        for line in inodes.lines().take(12) {
+            println!("  {line}");
+        }
+    } else {
+        println!("[INFO] Filesystem inode usage: df unavailable");
+    }
+
     for path in [
         "/etc/os-release",
+        "/etc/passwd",
+        "/etc/group",
         "/proc/cpuinfo",
         "/proc/meminfo",
         "/proc/mounts",
