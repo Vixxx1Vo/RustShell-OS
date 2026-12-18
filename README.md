@@ -1,0 +1,113 @@
+# RustShell-Os
+
+RustShell-Os is a console-first Linux distribution foundation. Project-owned system utilities and build orchestration are written in Rust. It targets Alpine Linux userspace and supports 32-bit x86 and x86_64.
+
+> **Status:** the repository now contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, a Rust-native initramfs/ISO builder, and automated x86 + x86_64 image workflows. GitHub Actions builds each image and attempts a QEMU boot smoke test. Hardware validation and a polished installer remain future work; do not treat an unverified workflow artifact as production-ready.
+
+## Design
+
+- Boot directly to a text virtual terminal; no desktop starts automatically.
+- Run `rustshell-init` as PID 1.
+- Launch a graphical app only on request: `run-gui <application> [arguments...]`.
+- Use Alpine `apk`, with runtime architecture detection and repository validation.
+- Keep OS code and build orchestration in Rust. No project shell scripts, C source, or Makefiles.
+- Build for `i686-unknown-linux-musl` and `x86_64-unknown-linux-musl`.
+
+## Components
+
+### `rustshell-init` — PID 1
+
+- Requires PID 1 and refuses to run as an ordinary process.
+- Mounts `/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm`, `/run`, and `/tmp`.
+- Sets the hostname to `rustshell`.
+- Listens for kernel device uevents over netlink.
+- Starts an available `/bin/nu`, `/bin/ash`, or `/bin/sh` login shell and reaps child processes.
+
+This is early userspace, not a Linux kernel. The image builder supplies a kernel separately.
+
+### `repo-guard` — architecture-locked apk frontend
+
+```text
+repo-guard detect
+repo-guard check
+repo-guard apk update
+repo-guard apk add busybox
+```
+
+- Detects the running kernel architecture using `uname(2)`, not the binary's compile target.
+- Maps 32-bit x86 names to Alpine `x86`, and x86_64 to Alpine `x86_64`.
+- Validates repository entries and rejects explicit conflicting architecture path segments.
+- Invokes apk with an explicit `--arch` and validated repositories file.
+- Blocks caller options that could override architecture or repository selection.
+
+Alpine repository entries normally end in `/main` or `/community`; apk-tools appends the architecture while retrieving package indexes. The architecture pin therefore belongs in apk's `--arch` option, not in a rewritten mirror URL.
+
+Set `RUSTSHELL_APK_REPOSITORIES` to select an alternate repositories file. Use `repo-guard apk` for package operations.
+
+### `run-gui` — temporary graphical session
+
+```text
+run-gui <application> [arguments...]
+```
+
+- Requires a real controlling terminal and verifies it is the active Linux virtual terminal.
+- Starts Cage directly, without a shell, passing the app and arguments as separate OS arguments.
+- Cage/wlroots manages the Wayland compositor and DRM/KMS session. Xwayland support depends on the Cage/wlroots build and installed runtime packages.
+- Returns the compositor exit status; Cage releases its session resources when it exits.
+
+Install Cage, graphics drivers, and any needed Xwayland packages in the Alpine root filesystem. The launcher does not implement a compositor, DRM driver, or X server. Set `RUSTSHELL_CAGE` to select another Cage executable path.
+
+### `xtask` — Rust-native image builder
+
+The Cargo alias is configured in `.cargo/config.toml`.
+
+Build and test the workspace:
+
+```text
+cargo xtask check
+cargo xtask test
+cargo xtask fmt
+```
+
+Create a bootable ISO from an Alpine minirootfs archive and a matching Linux kernel:
+
+```text
+cargo xtask image x86_64 alpine-minirootfs.tar.gz vmlinuz-lts
+cargo xtask smoke x86_64 target/rustshell-x86_64.iso
+cargo xtask qemu x86_64 target/rustshell-x86_64.iso
+```
+
+For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs/kernel. The image builder:
+
+1. Cross-builds all Rust workspace binaries for the selected musl target.
+2. Extracts the supplied Alpine minirootfs.
+3. Installs `rustshell-init`, `repo-guard`, and `run-gui` into that rootfs.
+4. Writes Alpine repository configuration and hostname.
+5. Creates a Linux `newc` initramfs, including early console device nodes.
+6. Writes a GRUB menu and invokes `grub-mkrescue` to produce a hybrid ISO.
+
+Required host tools: `tar`, `grub-mkrescue`, `xorriso`; QEMU is required for the smoke test. A matching Linux kernel and Alpine minirootfs archive must be supplied. Cross-compilation can use `cross`; set `RUSTSHELL_CARGO=cross`. Set `RUSTSHELL_ALPINE_BRANCH` to override the default repository branch (`v3.25`).
+
+GitHub Actions workflow `.github/workflows/image.yml` builds both x86 and x86_64 images from Alpine 3.25.1, boots each under QEMU, and uploads ISO artifacts when the smoke test passes. Artifacts are retained for 14 days.
+
+## Python easter egg
+
+`easter-eggs/creator_logger.py` is the one deliberately isolated Python joke in the repository. It writes the Russian line to its log once per minute. It is not imported by the OS, PID 1, image builder, CI, or runtime. Python stays out of the actual operating-system code.
+
+Run `python3 easter-eggs/creator_logger.py` manually if you want the joke; it writes one line immediately and then once every 60 seconds. It is not a service and is not started during boot.
+
+## Runtime prerequisites
+
+- Linux kernel with procfs, sysfs, devtmpfs, netlink uevents, VT, and DRM/KMS support.
+- Root privileges for PID 1 and the required mount operations.
+- A supported shell at `/bin/nu`, `/bin/ash`, or `/bin/sh`.
+- For graphical sessions: Cage built with the required wlroots backends, graphics drivers, and any needed Xwayland packages.
+- A physical active virtual terminal; pseudo-terminals and remote SSH sessions are intentionally rejected by `run-gui`.
+
+## Current limitations
+
+- The image builder consumes a separately supplied kernel and Alpine minirootfs; it does not compile the Linux kernel.
+- The initial image is a live initramfs-based system, not an installer and not a persistent disk installation.
+- No desktop environment is bundled; Cage and graphics packages must be installed into the rootfs separately if graphical sessions are desired.
+- QEMU smoke testing only checks that PID 1 reaches its console banner. It is not a full hardware compatibility test.
+- Hardware testing, persistence/installer support, and a polished release process remain future work.
