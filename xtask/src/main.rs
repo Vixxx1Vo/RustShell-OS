@@ -360,7 +360,7 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
             .map(str::to_owned)
             .collect::<Vec<_>>();
         lines.push(setting.to_owned());
-        config = format!("{}\\n", lines.join("\\n"));
+        config = format!("{}\n", lines.join("\n"));
     }
     fs::write(&config_path, config)
         .map_err(|error| format!("cannot write required kernel options: {error}"))?;
