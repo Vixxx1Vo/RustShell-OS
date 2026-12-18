@@ -35,6 +35,9 @@ fn prepare_system() -> io::Result<()> {
         ("/proc", "proc", None),
         ("/sys", "sysfs", None),
         ("/dev", "devtmpfs", None),
+        ("/dev/pts", "devpts", Some("mode=0620,ptmxmode=0666")),
+        ("/dev/shm", "tmpfs", Some("mode=1777,nosuid,nodev")),
+        ("/run", "tmpfs", Some("mode=0755,nosuid,nodev")),
         ("/tmp", "tmpfs", Some("mode=1777,nosuid,nodev")),
     ] {
         if let Err(error) = mount_fs(target, filesystem, data) {
@@ -43,6 +46,10 @@ fn prepare_system() -> io::Result<()> {
                 return Err(error);
             }
         }
+    }
+
+    if !Path::new("/dev/ptmx").exists() {
+        std::os::unix::fs::symlink("pts/ptmx", "/dev/ptmx")?;
     }
 
     sethostname(b"rustshell").map_err(io::Error::from)?;
@@ -137,7 +144,14 @@ fn choose_shell() -> Option<&'static str> {
 }
 
 fn start_shell(path: &str) -> io::Result<Child> {
-    Command::new(path).arg("--login").spawn()
+    let mut command = Command::new(path);
+    if path.ends_with("/nu") {
+        command.arg("--login");
+    } else {
+        // BusyBox ash and Alpine /bin/sh use -l for a login shell.
+        command.arg("-l");
+    }
+    command.spawn()
 }
 
 fn supervise_shell(path: &str) -> ! {
