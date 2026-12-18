@@ -564,6 +564,11 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         "CONFIG_INPUT=y",
         "CONFIG_VT=y",
         "CONFIG_VT_CONSOLE=y",
+        "CONFIG_FB=y",
+        "CONFIG_FRAMEBUFFER_CONSOLE=y",
+        "CONFIG_DRM=y",
+        "CONFIG_DRM_BOCHS=y",
+        "CONFIG_DRM_CIRRUS_QEMU=m",
         "CONFIG_SERIAL_8250=y",
         "CONFIG_SERIAL_8250_CONSOLE=y",
         "CONFIG_MODULES=y",
@@ -581,7 +586,7 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         "CONFIG_VIRTIO_BLK=y",
         "CONFIG_VIRTIO_NET=y",
         "CONFIG_VIRTIO_CONSOLE=y",
-        "CONFIG_DRM_VIRTIO_GPU=m",
+        "CONFIG_DRM_VIRTIO_GPU=y",
         "CONFIG_BLK_DEV_NVME=m",
         "CONFIG_ATA=m",
         "CONFIG_SATA_AHCI=m",
@@ -646,7 +651,10 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     fs::write(&config_path, config).map_err(|e| format!("cannot write kernel config: {e}"))?;
     make(&[OsStr::new("olddefconfig")], "kernel olddefconfig")?;
     {
-        make(&[OsStr::new("rustavailable")], "checking Rust-for-Linux toolchain compatibility")?;
+        make(
+            &[OsStr::new("rustavailable")],
+            "checking Rust-for-Linux toolchain compatibility",
+        )?;
         let resolved = fs::read_to_string(&config_path)
             .map_err(|error| format!("cannot re-read resolved kernel config: {error}"))?;
         if !resolved.lines().any(|line| line == "CONFIG_RUST=y") {
@@ -774,8 +782,9 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
         "rustshell-init",
         &rootfs.join("sbin/rustshell-init"),
     )?;
-    fs::copy("boot-message.sh", rootfs.join("boot-message.sh"))
-        .map_err(|error| format!("cannot install root-level boot-message.sh into initramfs: {error}"))?;
+    fs::copy("boot-message.sh", rootfs.join("boot-message.sh")).map_err(|error| {
+        format!("cannot install root-level boot-message.sh into initramfs: {error}")
+    })?;
     ensure_directory(&rootfs.join("var/log"))?;
     copy_binary(
         arch.target(),
@@ -822,7 +831,7 @@ terminal_output console serial
 
 menuentry "RustShell-Os" {
     echo "Booting RustShell-Os..."
-    linux /boot/vmlinuz console=tty0 console=ttyS0,115200n8 earlycon=uart,io,0x3f8,115200 rdinit=/sbin/rustshell-init panic=5
+    linux /boot/vmlinuz console=tty0 console=ttyS0,115200n8 earlycon=uart,io,0x3f8,115200 rdinit=/sbin/rustshell-init panic=0
     initrd /boot/initramfs.cpio
 }
 "#;
@@ -941,7 +950,9 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
         let _ = child.wait();
     }
     let output = fs::read_to_string(&log).unwrap_or_default();
-    if output.contains("Host: rustshell | PID 1: rustshell-init") && output.contains("cgroup-v2 memory policy active") {
+    if output.contains("Host: rustshell | PID 1: rustshell-init")
+        && output.contains("cgroup-v2 memory policy active")
+    {
         println!("QEMU boot smoke test passed; PID 1 and cgroup-v2 memory manager are active.");
         Ok(())
     } else {
