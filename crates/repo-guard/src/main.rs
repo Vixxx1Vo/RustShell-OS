@@ -351,9 +351,7 @@ fn run_arch_command(
         .map_err(|error| error.to_string())?;
     let mut command = Command::new(&executable);
     if executable == "/usr/bin/pacman" {
-        command
-            .arg("--cachedir")
-            .arg("/tmp/rustshell-pacman-cache");
+        command.arg("--cachedir").arg("/tmp/rustshell-pacman-cache");
     }
     command
         .args(arguments)
