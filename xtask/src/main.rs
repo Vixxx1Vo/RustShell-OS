@@ -431,14 +431,12 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
         ));
     }
     let kernel = build_upstream_kernel(arch)?;
-    let kernel_version = env::var("RUSTSHELL_KERNEL_VERSION").unwrap_or_else(|_| String::new());
-    let kernel_version = if kernel_version.is_empty() {
-        let directory = kernel.parent().and_then(Path::file_name).and_then(OsStr::to_str)
-            .ok_or_else(|| "cannot determine kernel build directory".to_owned())?;
-        directory.strip_prefix("build-")
-            .and_then(|value| value.rsplit_once('-').map(|(version, _)| version))
-            .ok_or_else(|| "cannot determine built kernel version".to_owned())?.to_owned()
-    } else { kernel_version };
+    let kernel_version = kernel.ancestors()
+        .filter_map(|path| path.file_name().and_then(OsStr::to_str))
+        .find_map(|name| name.strip_prefix("build-")
+            .and_then(|value| value.rsplit_once('-').map(|(version, _)| version)))
+        .ok_or_else(|| "cannot determine built kernel version".to_owned())?
+        .to_owned();
 
     run_cargo(
         &[
