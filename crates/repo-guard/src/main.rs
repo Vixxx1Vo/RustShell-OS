@@ -350,6 +350,11 @@ fn run_arch_command(
     let root_c = std::ffi::CString::new(root.as_os_str().as_encoded_bytes())
         .map_err(|error| error.to_string())?;
     let mut command = Command::new(&executable);
+    if executable == "/usr/bin/pacman" {
+        command
+            .arg("--cachedir")
+            .arg("/tmp/rustshell-pacman-cache");
+    }
     command
         .args(arguments)
         .env(
