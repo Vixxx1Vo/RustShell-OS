@@ -63,7 +63,57 @@ fn prepare_system() -> io::Result<()> {
     Ok(())
 }
 
-fn start_uevent_listener() {
+
+fn load_module_for_alias(alias: &str) {
+    if alias.is_empty() || alias.contains('\0') { return; }
+    // modprobe resolves modules.alias/modules.dep and loads dependencies.
+    match Command::new("modprobe").arg("--").arg(alias).status() {
+        Ok(status) if status.success() => eprintln!("rustshell-init: driver loaded for {alias}"),
+        Ok(status) => eprintln!("rustshell-init: no driver for {alias} ({status})"),
+        Err(error) => eprintln!("rustshell-init: modprobe unavailable for {alias}: {error}"),
+    }
+}
+
+fn scan_device_bus(path: &str) {
+    let entries = match std::fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(error) => { eprintln!("rustshell-init: cannot scan {path}: {error}"); return; }
+    };
+    for entry in entries.flatten() {
+        if let Ok(alias) = std::fs::read_to_string(entry.path().join("modalias")) {
+            load_module_for_alias(alias.trim());
+        }
+    }
+}
+
+fn initialize_hardware() {
+    if Path::new("/lib/firmware").is_dir() {
+        eprintln!("rustshell-init: firmware directory available");
+    } else {
+        eprintln!("rustshell-init: /lib/firmware missing; firmware-dependent devices may fail");
+    }
+    scan_device_bus("/sys/bus/pci/devices");
+    scan_device_bus("/sys/bus/usb/devices");
+    for module in ["usbhid", "hid_generic", "evdev", "psmouse", "atkbd"] {
+        let _ = Command::new("modprobe").arg(module).status();
+    }
+}
+
+fn configure_network() {
+    let _ = Command::new("ip").args(["link", "set", "lo", "up"]).status();
+    let entries = match std::fs::read_dir("/sys/class/net") {
+        Ok(entries) => entries,
+        Err(error) => { eprintln!("rustshell-init: cannot enumerate network interfaces: {error}"); return; }
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name == "lo" || name.is_empty() { continue; }
+        let _ = Command::new("ip").args(["link", "set", "dev", &name, "up"]).status();
+        let _ = Command::new("udhcpc").args(["-i", &name, "-n", "-q"]).status();
+    }
+}
+\nfn start_uevent_listener() {
     if let Err(error) = thread::Builder::new()
         .name("uevent-listener".to_owned())
         .spawn(listen_for_uevents)
@@ -145,6 +195,14 @@ fn listen_for_uevents() {
         }
 
         eprintln!("rustshell-init: uevent action={action} devpath={device}");
+        if action == "add" {
+            if let Some(alias) = buffer[..count as usize].split(|byte| *byte == 0)
+                .filter_map(|field| std::str::from_utf8(field).ok())
+                .find_map(|field| field.strip_prefix("MODALIAS=")) {
+                load_module_for_alias(alias);
+                configure_network();
+            }
+        }
     }
 }
 
@@ -214,7 +272,7 @@ fn main() {
         }
     }
 
-    start_uevent_listener();
+    initialize_hardware();\n    configure_network();\n    start_uevent_listener();
 
     match choose_shell() {
         Some(path) => supervise_shell(path),
