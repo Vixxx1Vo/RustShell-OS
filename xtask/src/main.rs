@@ -60,7 +60,8 @@ fn run(program: &str, arguments: &[&OsStr], label: &str) -> Result<(), String> {
 }
 
 fn run_cargo(arguments: &[&str], label: &str) -> Result<(), String> {
-    let status = Command::new("cargo")
+    let cargo = env::var_os("RUSTSHELL_CARGO").unwrap_or_else(|| "cargo".into());
+    let status = Command::new(cargo)
         .args(arguments)
         .status()
         .map_err(|error| format!("cannot start cargo for {label}: {error}"))?;
@@ -292,7 +293,7 @@ fn build_image(
     copy_binary(arch.target(), "repo-guard", &rootfs.join("usr/bin/repo-guard"))?;
     copy_binary(arch.target(), "run-gui", &rootfs.join("usr/bin/run-gui"))?;
 
-    let branch = env::var("RUSTSHELL_ALPINE_BRANCH").unwrap_or_else(|_| "v3.23".to_owned());
+    let branch = env::var("RUSTSHELL_ALPINE_BRANCH").unwrap_or_else(|_| "v3.25".to_owned());
     let repositories = format!(
         "https://dl-cdn.alpinelinux.org/alpine/{branch}/main\nhttps://dl-cdn.alpinelinux.org/alpine/{branch}/community\n"
     );
@@ -363,6 +364,66 @@ fn run_qemu(arch: ImageArch, iso: &Path) -> Result<(), String> {
     }
 }
 
+fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    if !iso.is_file() {
+        return Err(format!("ISO not found: {}", iso.display()));
+    }
+    let log = PathBuf::from("target").join(format!("rustshell-{}-serial.log", arch.as_str()));
+    if let Some(parent) = log.parent() {
+        ensure_directory(parent)?;
+    }
+    let log_file = File::create(&log).map_err(|e| format!("cannot create serial log: {e}"))?;
+    let mut child = Command::new(arch.qemu())
+        .arg("-accel").arg("tcg")
+        .arg("-m").arg("1024")
+        .arg("-cdrom").arg(iso)
+        .arg("-boot").arg("d")
+        .arg("-display").arg("none")
+        .arg("-serial").arg(format!("file:{}", log.display()))
+        .arg("-monitor").arg("none")
+        .arg("-no-reboot")
+        .spawn()
+        .map_err(|e| format!("cannot start {}: {e}", arch.qemu()))?;
+    drop(log_file);
+
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut exited = false;
+    while Instant::now() < deadline {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            exited = true;
+            if !status.success() {
+                return Err(format!("QEMU exited early with {status}"));
+            }
+            break;
+        }
+        if fs::read_to_string(&log).unwrap_or_default().contains("RustShell-Os") {
+            let _ = child.kill();
+            let _ = child.wait();
+            println!("QEMU boot smoke test passed; PID 1 banner detected.");
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+
+    if !exited {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let output = fs::read_to_string(&log).unwrap_or_default();
+    if output.contains("RustShell-Os") {
+        println!("QEMU boot smoke test passed; PID 1 banner detected.");
+        Ok(())
+    } else {
+        Err(format!(
+            "QEMU did not reach the RustShell PID 1 banner within 45 seconds; serial log: {}",
+            log.display()
+        ))
+    }
+}
+
 fn print_help() {
     println!("RustShell-Os native task runner");
     println!();
@@ -372,10 +433,12 @@ fn print_help() {
     println!("  cargo xtask fmt");
     println!("  cargo xtask image <x86|x86_64> <alpine-minirootfs.tar.gz> <linux-kernel> [output.iso]");
     println!("  cargo xtask qemu <x86|x86_64> <image.iso>");
+    println!("  cargo xtask smoke <x86|x86_64> <image.iso>");
     println!();
     println!("Image prerequisites: tar, grub-mkrescue, xorriso, a matching Linux kernel,");
     println!("and an Alpine minirootfs archive for the selected architecture.");
-    println!("Set RUSTSHELL_ALPINE_BRANCH to override the default Alpine branch (v3.23).");
+    println!("Set RUSTSHELL_ALPINE_BRANCH to override the default Alpine branch (v3.25).");
+    println!("Set RUSTSHELL_CARGO to use a cross-compilation frontend such as cross.");
     println!("No shell scripts or Makefiles are used by the build system.");
 }
 
@@ -425,6 +488,14 @@ fn execute() -> Result<(), String> {
                 return Err("too many arguments for qemu command".to_owned());
             }
             run_qemu(ImageArch::parse(&arch)?, &PathBuf::from(iso))
+        },
+        "smoke" => {
+            let arch = args.next().ok_or_else(|| "missing smoke-test architecture".to_owned())?;
+            let iso = args.next().ok_or_else(|| "missing ISO path".to_owned())?;
+            if args.next().is_some() {
+                return Err("too many arguments for smoke command".to_owned());
+            }
+            run_qemu_smoke(ImageArch::parse(&arch)?, &PathBuf::from(iso))
         }
         "help" | "--help" | "-h" => {
             if args.next().is_some() {
