@@ -85,7 +85,10 @@ fn cpu_model() -> String {
                         || line.starts_with("Hardware")
                         || line.starts_with("Processor")
                 })
-                .and_then(|line| line.split_once(':').map(|(_, value)| value.trim().to_owned()))
+                .and_then(|line| {
+                    line.split_once(':')
+                        .map(|(_, value)| value.trim().to_owned())
+                })
         })
         .unwrap_or_else(|| first_line(command_output("uname", &["-m"])))
 }
@@ -108,7 +111,11 @@ fn cpu_threads() -> usize {
         })
         .unwrap_or_else(|| {
             read("/proc/cpuinfo")
-                .map(|data| data.lines().filter(|line| line.starts_with("processor")).count())
+                .map(|data| {
+                    data.lines()
+                        .filter(|line| line.starts_with("processor"))
+                        .count()
+                })
                 .unwrap_or(0)
         })
 }
@@ -152,7 +159,11 @@ fn uptime() -> String {
 fn driver_for(path: &Path) -> String {
     fs::canonicalize(path.join("driver"))
         .ok()
-        .and_then(|target| target.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .and_then(|target| {
+            target
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| "unbound".to_owned())
 }
 
@@ -329,7 +340,11 @@ fn print_ecc() {
     let ras = Path::new("/sys/kernel/debug/ras");
     println!(
         "RAS debugfs: {}",
-        if ras.exists() { "available" } else { "not mounted/not exposed" }
+        if ras.exists() {
+            "available"
+        } else {
+            "not mounted/not exposed"
+        }
     );
 
     if let Some(logs) = command_output("dmesg", &[]) {
@@ -354,7 +369,9 @@ fn print_ecc() {
     } else {
         println!("ECC state:   controller telemetry available; verify DIMM mode in firmware/BIOS.");
     }
-    println!("Note: ECC requires capable DIMMs, CPU memory controller, motherboard and firmware configuration.");
+    println!(
+        "Note: ECC requires capable DIMMs, CPU memory controller, motherboard and firmware configuration."
+    );
 }
 
 fn fetch() {
@@ -370,7 +387,11 @@ fn fetch() {
     println!("Arch:     {}", architecture());
     println!("CPU:      {}", cpu_model());
     println!("Threads:  {}", cpu_threads());
-    println!("Memory:   {} total / {} available", human(total), human(available));
+    println!(
+        "Memory:   {} total / {} available",
+        human(total),
+        human(available)
+    );
     println!("Uptime:   {}", uptime());
     println!(
         "GPU:      {}",
@@ -388,8 +409,14 @@ fn fetch() {
             network_names().join(", ")
         }
     );
-    println!("PCI:      {} devices", count_entries("/sys/bus/pci/devices"));
-    println!("USB:      {} entries", count_entries("/sys/bus/usb/devices"));
+    println!(
+        "PCI:      {} devices",
+        count_entries("/sys/bus/pci/devices")
+    );
+    println!(
+        "USB:      {} entries",
+        count_entries("/sys/bus/usb/devices")
+    );
     println!(
         "ECC:      {}",
         if Path::new("/sys/devices/system/edac/mc").is_dir() {
@@ -485,10 +512,15 @@ fn check_input_devices() -> (usize, usize) {
         }
         checked += 1;
         let path = entry.path();
-        let device_name = read(path.join("device/name")).unwrap_or_else(|| "unnamed input".to_owned());
+        let device_name =
+            read(path.join("device/name")).unwrap_or_else(|| "unnamed input".to_owned());
         let driver = fs::canonicalize(path.join("device/driver"))
             .ok()
-            .and_then(|value| value.file_name().map(|name| name.to_string_lossy().into_owned()))
+            .and_then(|value| {
+                value
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
             .unwrap_or_else(|| "driver not exposed".to_owned());
         println!("[INFO] Input {name}: {device_name} ({driver})");
         if driver == "driver not exposed" {
@@ -510,7 +542,10 @@ fn check_network() -> (usize, usize) {
         let carrier = read(base.join("carrier")).unwrap_or_else(|| "?".to_owned());
         let driver = fs::canonicalize(base.join("device/driver"))
             .ok()
-            .and_then(|path| path.file_name().map(|value| value.to_string_lossy().into_owned()))
+            .and_then(|path| {
+                path.file_name()
+                    .map(|value| value.to_string_lossy().into_owned())
+            })
             .unwrap_or_else(|| "virtual/unknown".to_owned());
         if driver == "virtual/unknown" && !base.join("device").exists() {
             println!("[INFO] Network {name}: virtual interface, state={state}");
@@ -539,7 +574,11 @@ fn check_block_devices() -> (usize, usize) {
         let path = entry.path();
         let driver = fs::canonicalize(path.join("device/driver"))
             .ok()
-            .and_then(|value| value.file_name().map(|value| value.to_string_lossy().into_owned()));
+            .and_then(|value| {
+                value
+                    .file_name()
+                    .map(|value| value.to_string_lossy().into_owned())
+            });
         if let Some(driver) = driver {
             checked += 1;
             println!("[ OK ] Block {name}: {driver}");
@@ -575,7 +614,11 @@ fn check_files() -> (usize, usize) {
                 checked += 1;
                 println!(
                     "[ OK ] File: {path} ({})",
-                    if metadata.is_dir() { "directory" } else { "present" }
+                    if metadata.is_dir() {
+                        "directory"
+                    } else {
+                        "present"
+                    }
                 );
             }
             Err(error) if required => {
@@ -586,7 +629,12 @@ fn check_files() -> (usize, usize) {
         }
     }
 
-    for path in ["/etc/os-release", "/proc/cpuinfo", "/proc/meminfo", "/proc/mounts"] {
+    for path in [
+        "/etc/os-release",
+        "/proc/cpuinfo",
+        "/proc/meminfo",
+        "/proc/mounts",
+    ] {
         match fs::read(path) {
             Ok(contents) if !contents.is_empty() => {
                 println!("[ OK ] Read: {path} ({} bytes)", contents.len());
@@ -603,7 +651,10 @@ fn check_files() -> (usize, usize) {
     }
 
     if let Some(mounts) = read("/proc/mounts") {
-        if let Some(root) = mounts.lines().find(|line| line.split_whitespace().nth(1) == Some("/")) {
+        if let Some(root) = mounts
+            .lines()
+            .find(|line| line.split_whitespace().nth(1) == Some("/"))
+        {
             let fields: Vec<&str> = root.split_whitespace().collect();
             println!(
                 "[INFO] Root filesystem: {} mounted from {} ({})",
@@ -617,7 +668,9 @@ fn check_files() -> (usize, usize) {
         }
     }
 
-    println!("[INFO] File integrity: read-only metadata/read checks completed; no repair or destructive fsck run.");
+    println!(
+        "[INFO] File integrity: read-only metadata/read checks completed; no repair or destructive fsck run."
+    );
     (checked, errors)
 }
 
@@ -671,7 +724,10 @@ fn check_logs() -> (usize, usize) {
             println!("[SYSLOG] {line}");
         }
         warnings += relevant.len();
-    } else if let Some(data) = command_output("journalctl", &["-b", "-p", "warning", "--no-pager", "-n", "20"]) {
+    } else if let Some(data) = command_output(
+        "journalctl",
+        &["-b", "-p", "warning", "--no-pager", "-n", "20"],
+    ) {
         for line in data.lines() {
             println!("[JOURNAL] {line}");
             warnings += 1;
@@ -704,7 +760,9 @@ fn doctor() {
     println!("  File errors:                  {file_errors}");
     println!("  Recent log warnings:          {log_warnings}");
     println!("  Recent log errors:            {log_errors}");
-    println!("Doctor finished. Virtual devices and hardware without a Linux driver may be expected.");
+    println!(
+        "Doctor finished. Virtual devices and hardware without a Linux driver may be expected."
+    );
 }
 
 pub fn run(mode: Mode) {

@@ -1,7 +1,7 @@
-#[path = "../system.rs"]
-mod system;
 #[path = "../memory.rs"]
 mod memory;
+#[path = "../system.rs"]
+mod system;
 
 fn main() {
     system::run(system::Mode::Memory);

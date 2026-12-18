@@ -15,13 +15,20 @@ fn write_value(path: impl AsRef<Path>, value: &str) -> io::Result<()> {
 }
 
 fn read_value(path: impl AsRef<Path>) -> Option<String> {
-    fs::read_to_string(path).ok().map(|value| value.trim().to_owned())
+    fs::read_to_string(path)
+        .ok()
+        .map(|value| value.trim().to_owned())
 }
 
 fn memory_total_bytes() -> Option<u64> {
     let meminfo = fs::read_to_string("/proc/meminfo").ok()?;
     let value = meminfo.lines().find(|line| line.starts_with("MemTotal:"))?;
-    value.split_whitespace().nth(1)?.parse::<u64>().ok()?.checked_mul(1024)
+    value
+        .split_whitespace()
+        .nth(1)?
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(1024)
 }
 
 fn cgroup_v2_available() -> bool {
@@ -240,30 +247,56 @@ fn usage() {
 
 pub fn run_cli() -> io::Result<()> {
     let mut args = env::args_os().skip(1);
-    let command = args.next().and_then(|value| value.into_string().ok())
+    let command = args
+        .next()
+        .and_then(|value| value.into_string().ok())
         .unwrap_or_else(|| "status".to_owned());
 
     match command.as_str() {
         "status" => status(),
         "move" => {
-            let pid = args.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing PID"))?;
-            let group = args.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing group"))?
-                .into_string().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid group"))?;
+            let pid = args
+                .next()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing PID"))?;
+            let group = args
+                .next()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing group"))?
+                .into_string()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid group"))?;
             if args.next().is_some() {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "too many arguments"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "too many arguments",
+                ));
             }
-            let pid = pid.into_string().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid PID"))?;
+            let pid = pid
+                .into_string()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid PID"))?;
             move_pid(&pid, &group)?;
             println!("Moved PID {pid} to {group}.");
         }
         "run" => {
-            let group = args.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing group"))?
-                .into_string().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid group"))?;
+            let group = args
+                .next()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing group"))?
+                .into_string()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid group"))?;
             if group != "foreground" && group != "background" {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "group must be foreground or background"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "group must be foreground or background",
+                ));
             }
-            if args.next().and_then(|value| value.into_string().ok()).as_deref() != Some("--") {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected -- before program"));
+            if args
+                .next()
+                .and_then(|value| value.into_string().ok())
+                .as_deref()
+                != Some("--")
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "expected -- before program",
+                ));
             }
             let destination = group_path(&group)?;
             if !destination.join("cgroup.procs").is_file() {
@@ -272,7 +305,9 @@ pub fn run_cli() -> io::Result<()> {
                     "memory groups are not initialized; refusing to launch an unmanaged process",
                 ));
             }
-            let program = args.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing program"))?;
+            let program = args
+                .next()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing program"))?;
             let mut child = Command::new(program).args(args).spawn()?;
             if let Err(error) = move_pid(&child.id().to_string(), &group) {
                 let _ = child.kill();
@@ -285,7 +320,10 @@ pub fn run_cli() -> io::Result<()> {
         "help" | "--help" | "-h" => usage(),
         _ => {
             usage();
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "unknown command"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unknown command",
+            ));
         }
     }
     Ok(())
@@ -306,7 +344,13 @@ mod tests {
     #[test]
     fn memory_total_parser_handles_meminfo_units() {
         let line = "MemTotal:       16384000 kB";
-        let value = line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() * 1024;
+        let value = line
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            * 1024;
         assert_eq!(value, 16_777_216_000);
     }
 }
