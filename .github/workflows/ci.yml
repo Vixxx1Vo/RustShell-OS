@@ -82,7 +82,7 @@ jobs:
         run: |
           git rm --cached -f kernel/linux
           git rm -f .gitmodules
-          git add kernel/linux xtask/src/main.rs
+          git add kernel/linux xtask/src/main.rs Cargo.lock
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Vendor complete upstream Linux kernel source"
