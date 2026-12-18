@@ -694,7 +694,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recognizes_supported_kernel_architectures() {
+    fn recognizes_only_x86_64_kernel_architecture() {
         assert_eq!(AlpineArch::from_machine("x86_64"), Ok(AlpineArch::X86_64));
         assert_eq!(AlpineArch::from_machine("amd64"), Ok(AlpineArch::X86_64));
         assert!(AlpineArch::from_machine("i686").is_err());
@@ -718,7 +718,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_cross_architecture_repository_paths() {
+    fn rejects_32_bit_repository_paths() {
         assert!(
             validate_repository_url(
                 "https://mirror.example/alpine/v3.23/main/x86",
@@ -730,13 +730,6 @@ mod tests {
 
     #[test]
     fn accepts_matching_or_standard_alpine_repository_urls() {
-        assert!(
-            validate_repository_url(
-                "https://mirror.example/alpine/v3.23/main/x86",
-                AlpineArch::X86
-            )
-            .is_ok()
-        );
         assert!(
             validate_repository_url(
                 "https://mirror.example/alpine/v3.23/main",
