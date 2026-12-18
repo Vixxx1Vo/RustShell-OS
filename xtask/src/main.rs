@@ -21,7 +21,9 @@ impl ImageArch {
         match value {
             "x86" | "i686" => Ok(Self::X86),
             "x86_64" | "amd64" => Ok(Self::X86_64),
-            _ => Err(format!("unsupported image architecture {value:?}; use x86 or x86_64")),
+            _ => Err(format!(
+                "unsupported image architecture {value:?}; use x86 or x86_64"
+            )),
         }
     }
 
@@ -73,15 +75,25 @@ fn run_cargo(arguments: &[&str], label: &str) -> Result<(), String> {
 }
 
 fn copy_binary(target: &str, crate_name: &str, destination: &Path) -> Result<(), String> {
-    let source = Path::new("target").join(target).join("release").join(crate_name);
+    let source = Path::new("target")
+        .join(target)
+        .join("release")
+        .join(crate_name);
     if !source.is_file() {
-        return Err(format!("expected build output is missing: {}", source.display()));
+        return Err(format!(
+            "expected build output is missing: {}",
+            source.display()
+        ));
     }
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     fs::copy(&source, destination).map_err(|e| {
-        format!("cannot copy {} to {}: {e}", source.display(), destination.display())
+        format!(
+            "cannot copy {} to {}: {e}",
+            source.display(),
+            destination.display()
+        )
     })?;
     Ok(())
 }
@@ -183,7 +195,8 @@ fn write_tree_entry(root: &Path, path: &Path, output: &mut File, inode: u32) -> 
 
 fn write_initramfs(root: &Path, destination: &Path) -> Result<(), String> {
     let mut paths = Vec::new();
-    collect_paths(root, &root.join("dev"), &mut paths).map_err(|e| format!("cannot walk rootfs: {e}"))?;
+    collect_paths(root, &root.join("dev"), &mut paths)
+        .map_err(|e| format!("cannot walk rootfs: {e}"))?;
     let mut output = File::create(destination)
         .map_err(|e| format!("cannot create {}: {e}", destination.display()))?;
 
@@ -227,18 +240,8 @@ fn write_initramfs(root: &Path, destination: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     }
 
-    write_newc_entry(
-        &mut output,
-        b"TRAILER!!!",
-        0,
-        0,
-        1,
-        0,
-        &[],
-        0,
-        0,
-    )
-    .map_err(|e| e.to_string())?;
+    write_newc_entry(&mut output, b"TRAILER!!!", 0, 0, 1, 0, &[], 0, 0)
+        .map_err(|e| e.to_string())?;
     output.flush().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -254,18 +257,29 @@ fn build_image(
     output_iso: &Path,
 ) -> Result<(), String> {
     if !alpine_archive.is_file() {
-        return Err(format!("Alpine minirootfs archive not found: {}", alpine_archive.display()));
+        return Err(format!(
+            "Alpine minirootfs archive not found: {}",
+            alpine_archive.display()
+        ));
     }
     if !kernel.is_file() {
         return Err(format!("Linux kernel not found: {}", kernel.display()));
     }
 
     run_cargo(
-        &["build", "--release", "--workspace", "--target", arch.target()],
+        &[
+            "build",
+            "--release",
+            "--workspace",
+            "--target",
+            arch.target(),
+        ],
         "cross-compiling RustShell userspace",
     )?;
 
-    let staging = PathBuf::from("target").join("rustshell-image").join(arch.as_str());
+    let staging = PathBuf::from("target")
+        .join("rustshell-image")
+        .join(arch.as_str());
     if staging.exists() {
         fs::remove_dir_all(&staging)
             .map_err(|e| format!("cannot clean {}: {e}", staging.display()))?;
@@ -286,11 +300,22 @@ fn build_image(
     }
 
     if !rootfs.join("bin/ash").exists() && !rootfs.join("bin/sh").exists() {
-        return Err("Alpine rootfs has no /bin/ash or /bin/sh; provide an Alpine minirootfs archive".to_owned());
+        return Err(
+            "Alpine rootfs has no /bin/ash or /bin/sh; provide an Alpine minirootfs archive"
+                .to_owned(),
+        );
     }
 
-    copy_binary(arch.target(), "rustshell-init", &rootfs.join("sbin/rustshell-init"))?;
-    copy_binary(arch.target(), "repo-guard", &rootfs.join("usr/bin/repo-guard"))?;
+    copy_binary(
+        arch.target(),
+        "rustshell-init",
+        &rootfs.join("sbin/rustshell-init"),
+    )?;
+    copy_binary(
+        arch.target(),
+        "repo-guard",
+        &rootfs.join("usr/bin/repo-guard"),
+    )?;
     copy_binary(arch.target(), "run-gui", &rootfs.join("usr/bin/run-gui"))?;
 
     let branch = env::var("RUSTSHELL_ALPINE_BRANCH").unwrap_or_else(|_| "v3.25".to_owned());
@@ -377,13 +402,20 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
     }
     let log_file = File::create(&log).map_err(|e| format!("cannot create serial log: {e}"))?;
     let mut child = Command::new(arch.qemu())
-        .arg("-accel").arg("tcg")
-        .arg("-m").arg("1024")
-        .arg("-cdrom").arg(iso)
-        .arg("-boot").arg("d")
-        .arg("-display").arg("none")
-        .arg("-serial").arg(format!("file:{}", log.display()))
-        .arg("-monitor").arg("none")
+        .arg("-accel")
+        .arg("tcg")
+        .arg("-m")
+        .arg("1024")
+        .arg("-cdrom")
+        .arg(iso)
+        .arg("-boot")
+        .arg("d")
+        .arg("-display")
+        .arg("none")
+        .arg("-serial")
+        .arg(format!("file:{}", log.display()))
+        .arg("-monitor")
+        .arg("none")
         .arg("-no-reboot")
         .spawn()
         .map_err(|e| format!("cannot start {}: {e}", arch.qemu()))?;
@@ -399,7 +431,10 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
             }
             break;
         }
-        if fs::read_to_string(&log).unwrap_or_default().contains("RustShell-Os") {
+        if fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("RustShell-Os")
+        {
             let _ = child.kill();
             let _ = child.wait();
             println!("QEMU boot smoke test passed; PID 1 banner detected.");
@@ -431,7 +466,9 @@ fn print_help() {
     println!("  cargo xtask check");
     println!("  cargo xtask test");
     println!("  cargo xtask fmt");
-    println!("  cargo xtask image <x86|x86_64> <alpine-minirootfs.tar.gz> <linux-kernel> [output.iso]");
+    println!(
+        "  cargo xtask image <x86|x86_64> <alpine-minirootfs.tar.gz> <linux-kernel> [output.iso]"
+    );
     println!("  cargo xtask qemu <x86|x86_64> <image.iso>");
     println!("  cargo xtask smoke <x86|x86_64> <image.iso>");
     println!();
@@ -466,9 +503,15 @@ fn execute() -> Result<(), String> {
             run_cargo(&["fmt", "--all", "--", "--check"], "format check")
         }
         "image" => {
-            let arch = args.next().ok_or_else(|| "missing image architecture".to_owned())?;
-            let archive = args.next().ok_or_else(|| "missing Alpine minirootfs archive".to_owned())?;
-            let kernel = args.next().ok_or_else(|| "missing Linux kernel path".to_owned())?;
+            let arch = args
+                .next()
+                .ok_or_else(|| "missing image architecture".to_owned())?;
+            let archive = args
+                .next()
+                .ok_or_else(|| "missing Alpine minirootfs archive".to_owned())?;
+            let kernel = args
+                .next()
+                .ok_or_else(|| "missing Linux kernel path".to_owned())?;
             let output = args.next();
             if args.next().is_some() {
                 return Err("too many arguments for image command".to_owned());
@@ -482,15 +525,19 @@ fn execute() -> Result<(), String> {
             build_image(arch, &archive, &kernel, &output)
         }
         "qemu" => {
-            let arch = args.next().ok_or_else(|| "missing QEMU architecture".to_owned())?;
+            let arch = args
+                .next()
+                .ok_or_else(|| "missing QEMU architecture".to_owned())?;
             let iso = args.next().ok_or_else(|| "missing ISO path".to_owned())?;
             if args.next().is_some() {
                 return Err("too many arguments for qemu command".to_owned());
             }
             run_qemu(ImageArch::parse(&arch)?, &PathBuf::from(iso))
-        },
+        }
         "smoke" => {
-            let arch = args.next().ok_or_else(|| "missing smoke-test architecture".to_owned())?;
+            let arch = args
+                .next()
+                .ok_or_else(|| "missing smoke-test architecture".to_owned())?;
             let iso = args.next().ok_or_else(|| "missing ISO path".to_owned())?;
             if args.next().is_some() {
                 return Err("too many arguments for smoke command".to_owned());
