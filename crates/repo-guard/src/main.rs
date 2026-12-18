@@ -196,8 +196,12 @@ fn run_apk(arguments: &[std::ffi::OsString], arch: AlpineArch, repositories: &Pa
     }
 }
 
+fn pacman_supported(arch: AlpineArch) -> bool {
+    arch == AlpineArch::X86_64
+}
+
 fn run_pacman(arguments: &[std::ffi::OsString], arch: AlpineArch) -> ExitCode {
-    if arch != AlpineArch::X86_64 {
+    if !pacman_supported(arch) {
         eprintln!("repo-guard: pacman is supported only on x86_64; use apk on x86");
         return ExitCode::from(2);
     }
@@ -295,6 +299,12 @@ mod tests {
     fn recognizes_supported_kernel_architectures() {
         assert_eq!(AlpineArch::from_machine("i686"), Ok(AlpineArch::X86));
         assert_eq!(AlpineArch::from_machine("x86_64"), Ok(AlpineArch::X86_64));
+    }
+
+    #[test]
+    fn pacman_is_enabled_only_for_x86_64() {
+        assert!(!pacman_supported(AlpineArch::X86));
+        assert!(pacman_supported(AlpineArch::X86_64));
     }
 
     #[test]
