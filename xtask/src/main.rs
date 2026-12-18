@@ -840,13 +840,17 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
             }
             break;
         }
-        if fs::read_to_string(&log)
-            .unwrap_or_default()
-            .contains("RustShell-Os")
-        {
+        let serial = fs::read_to_string(&log).unwrap_or_default();
+        if serial.contains("RustShell-Os") {
             let _ = child.kill();
             let _ = child.wait();
-            println!("QEMU boot smoke test passed; PID 1 banner detected.");
+            if !serial.contains("cgroup-v2 memory policy active") {
+                return Err(format!(
+                    "PID 1 booted, but the cgroup-v2 memory manager did not report active; serial log: {}",
+                    log.display()
+                ));
+            }
+            println!("QEMU boot smoke test passed; PID 1 and cgroup-v2 memory manager are active.");
             return Ok(());
         }
         thread::sleep(Duration::from_millis(250));
@@ -857,8 +861,8 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
         let _ = child.wait();
     }
     let output = fs::read_to_string(&log).unwrap_or_default();
-    if output.contains("RustShell-Os") {
-        println!("QEMU boot smoke test passed; PID 1 banner detected.");
+    if output.contains("RustShell-Os") && output.contains("cgroup-v2 memory policy active") {
+        println!("QEMU boot smoke test passed; PID 1 and cgroup-v2 memory manager are active.");
         Ok(())
     } else {
         let excerpt: String = output
