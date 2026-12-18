@@ -258,25 +258,34 @@ fn latest_stable_kernel_version() -> Result<String, String> {
         .output()
         .map_err(|error| format!("cannot start curl to query kernel.org releases: {error}"))?;
     if !metadata.status.success() {
-        return Err(format!("kernel.org release metadata request failed with {}", metadata.status));
+        return Err(format!(
+            "kernel.org release metadata request failed with {}",
+            metadata.status
+        ));
     }
     let document = String::from_utf8(metadata.stdout)
         .map_err(|error| format!("kernel.org returned non-UTF-8 release metadata: {error}"))?;
-    let stable = document.split_once("\"latest_stable\"")
+    let stable = document
+        .split_once("\"latest_stable\"")
         .map(|(_, tail)| tail)
         .ok_or_else(|| "kernel.org releases.json has no latest_stable entry".to_owned())?;
-    let version_field = stable.split_once("\"version\"")
+    let version_field = stable
+        .split_once("\"version\"")
         .map(|(_, tail)| tail)
         .ok_or_else(|| "kernel.org latest_stable entry has no version".to_owned())?;
-    let value = version_field.split_once(':')
+    let value = version_field
+        .split_once(':')
         .map(|(_, tail)| tail.trim_start())
         .ok_or_else(|| "kernel.org latest_stable version is malformed".to_owned())?;
-    let version = value.strip_prefix('"')
+    let version = value
+        .strip_prefix('"')
         .and_then(|tail| tail.split_once('"').map(|(version, _)| version))
         .ok_or_else(|| "kernel.org latest_stable version is not a string".to_owned())?
         .to_owned();
     if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') {
-        return Err(format!("kernel.org returned an invalid stable version: {version:?}"));
+        return Err(format!(
+            "kernel.org returned an invalid stable version: {version:?}"
+        ));
     }
     Ok(version)
 }
@@ -286,41 +295,79 @@ fn kernel_source_version(source: &Path) -> Result<String, String> {
         .map_err(|error| format!("cannot read local Linux Makefile: {error}"))?;
     let mut fields = [None, None, None];
     for line in makefile.lines() {
-        let Some((key, value)) = line.split_once('=') else { continue };
-        let index = match key.trim() { "VERSION" => 0, "PATCHLEVEL" => 1, "SUBLEVEL" => 2, _ => continue };
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let index = match key.trim() {
+            "VERSION" => 0,
+            "PATCHLEVEL" => 1,
+            "SUBLEVEL" => 2,
+            _ => continue,
+        };
         fields[index] = Some(value.trim().to_owned());
     }
     if fields.iter().any(Option::is_none) {
-        return Err("kernel/linux/Makefile is not a complete upstream Linux source tree".to_owned());
+        return Err(
+            "kernel/linux/Makefile is not a complete upstream Linux source tree".to_owned(),
+        );
     }
-    Ok(fields.into_iter().map(Option::unwrap).collect::<Vec<_>>().join("."))
+    Ok(fields
+        .into_iter()
+        .map(Option::unwrap)
+        .collect::<Vec<_>>()
+        .join("."))
 }
 
 fn vendor_kernel_source() -> Result<(), String> {
     let version = latest_stable_kernel_version()?;
-    let major = version.split('.').next().ok_or_else(|| "invalid kernel version".to_owned())?;
+    let major = version
+        .split('.')
+        .next()
+        .ok_or_else(|| "invalid kernel version".to_owned())?;
     let archive_name = format!("linux-{version}.tar.xz");
     let archive_url = format!("https://cdn.kernel.org/pub/linux/kernel/v{major}.x/{archive_name}");
     let staging = PathBuf::from("target/kernel-vendor");
-    if staging.exists() { fs::remove_dir_all(&staging).map_err(|e| e.to_string())?; }
+    if staging.exists() {
+        fs::remove_dir_all(&staging).map_err(|e| e.to_string())?;
+    }
     ensure_directory(&staging)?;
     let archive = staging.join(&archive_name);
-    let status = Command::new("curl").args(["--fail", "--location", "--retry", "3", "--output"])
-        .arg(&archive).arg(&archive_url).status()
+    let status = Command::new("curl")
+        .args(["--fail", "--location", "--retry", "3", "--output"])
+        .arg(&archive)
+        .arg(&archive_url)
+        .status()
         .map_err(|e| format!("cannot start curl for Linux {version}: {e}"))?;
-    if !status.success() { return Err(format!("kernel.org download failed: {status}")); }
-    let status = Command::new("tar").arg("-xJf").arg(&archive).arg("-C").arg(&staging).status()
+    if !status.success() {
+        return Err(format!("kernel.org download failed: {status}"));
+    }
+    let status = Command::new("tar")
+        .arg("-xJf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&staging)
+        .status()
         .map_err(|e| format!("cannot start tar: {e}"))?;
-    if !status.success() { return Err(format!("Linux archive extraction failed: {status}")); }
+    if !status.success() {
+        return Err(format!("Linux archive extraction failed: {status}"));
+    }
     let extracted = staging.join(format!("linux-{version}"));
     if !extracted.join("Makefile").is_file() || !extracted.join("arch/x86/boot").is_dir() {
         return Err("archive does not contain a complete Linux source tree".to_owned());
     }
     let destination = PathBuf::from("kernel/linux");
-    if destination.exists() { fs::remove_dir_all(&destination).map_err(|e| format!("cannot replace kernel/linux: {e}"))?; }
-    fs::rename(&extracted, &destination).map_err(|e| format!("cannot install Linux source: {e}"))?;
+    if destination.exists() {
+        fs::remove_dir_all(&destination)
+            .map_err(|e| format!("cannot replace kernel/linux: {e}"))?;
+    }
+    fs::rename(&extracted, &destination)
+        .map_err(|e| format!("cannot install Linux source: {e}"))?;
     let installed = kernel_source_version(&destination)?;
-    if installed != version { return Err(format!("version mismatch: expected {version}, found {installed}")); }
+    if installed != version {
+        return Err(format!(
+            "version mismatch: expected {version}, found {installed}"
+        ));
+    }
     println!("Linux {version} is now a normal local directory at kernel/linux.");
     println!("Commit kernel/linux to Git; subsequent builds will not need kernel.org.");
     Ok(())
@@ -334,36 +381,70 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     let version = kernel_source_version(&source)?;
     if let Ok(requested) = env::var("RUSTSHELL_KERNEL_VERSION") {
         if requested != version {
-            return Err(format!("requested Linux {requested}, but local kernel/linux contains {version}"));
+            return Err(format!(
+                "requested Linux {requested}, but local kernel/linux contains {version}"
+            ));
         }
     }
     let kernel_root = PathBuf::from("target/linux-kernel");
     ensure_directory(&kernel_root)?;
     let build = kernel_root.join(format!("build-{version}-{}", arch.as_str()));
-    let arch_name = match arch { ImageArch::X86 => "x86", ImageArch::X86_64 => "x86_64" };
-    let config_target = match arch { ImageArch::X86 => "i386_defconfig", ImageArch::X86_64 => "x86_64_defconfig" };
+    let arch_name = match arch {
+        ImageArch::X86 => "x86",
+        ImageArch::X86_64 => "x86_64",
+    };
+    let config_target = match arch {
+        ImageArch::X86 => "i386_defconfig",
+        ImageArch::X86_64 => "x86_64_defconfig",
+    };
     ensure_directory(&build)?;
     let make = |arguments: &[&OsStr], label: &str| -> Result<(), String> {
-        let status = Command::new("make").arg("-C").arg(&source)
-            .arg(format!("O={}", build.display())).arg(format!("ARCH={arch_name}"))
-            .args(arguments).status().map_err(|e| format!("cannot start make for {label}: {e}"))?;
-        if status.success() { Ok(()) } else { Err(format!("{label} failed with {status}")) }
+        let status = Command::new("make")
+            .arg("-C")
+            .arg(&source)
+            .arg(format!("O={}", build.display()))
+            .arg(format!("ARCH={arch_name}"))
+            .args(arguments)
+            .status()
+            .map_err(|e| format!("cannot start make for {label}: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{label} failed with {status}"))
+        }
     };
-    if !build.join(".config").is_file() { make(&[OsStr::new(config_target)], "kernel defconfig")?; }
+    if !build.join(".config").is_file() {
+        make(&[OsStr::new(config_target)], "kernel defconfig")?;
+    }
     let required = [
-        "CONFIG_BLK_DEV_INITRD=y", "CONFIG_DEVTMPFS=y", "CONFIG_DEVTMPFS_MOUNT=y",
-        "CONFIG_PROC_FS=y", "CONFIG_SYSFS=y", "CONFIG_TMPFS=y", "CONFIG_UNIX=y",
-        "CONFIG_INET=y", "CONFIG_PCI=y", "CONFIG_USB_SUPPORT=y", "CONFIG_VT=y",
-        "CONFIG_VT_CONSOLE=y", "CONFIG_SERIAL_8250=y", "CONFIG_SERIAL_8250_CONSOLE=y",
-        "CONFIG_MODULES=y", "CONFIG_KMOD=y",
+        "CONFIG_BLK_DEV_INITRD=y",
+        "CONFIG_DEVTMPFS=y",
+        "CONFIG_DEVTMPFS_MOUNT=y",
+        "CONFIG_PROC_FS=y",
+        "CONFIG_SYSFS=y",
+        "CONFIG_TMPFS=y",
+        "CONFIG_UNIX=y",
+        "CONFIG_INET=y",
+        "CONFIG_PCI=y",
+        "CONFIG_USB_SUPPORT=y",
+        "CONFIG_VT=y",
+        "CONFIG_VT_CONSOLE=y",
+        "CONFIG_SERIAL_8250=y",
+        "CONFIG_SERIAL_8250_CONSOLE=y",
+        "CONFIG_MODULES=y",
+        "CONFIG_KMOD=y",
     ];
     let config_path = build.join(".config");
-    let mut config = fs::read_to_string(&config_path).map_err(|e| format!("cannot read kernel config: {e}"))?;
+    let mut config =
+        fs::read_to_string(&config_path).map_err(|e| format!("cannot read kernel config: {e}"))?;
     for setting in required {
         let key = setting.split('=').next().unwrap_or_default();
-        let mut lines = config.lines()
-            .filter(|line| !line.starts_with(&format!("{key}="))
-                && !line.starts_with(&format!("# {key} is not set")))
+        let mut lines = config
+            .lines()
+            .filter(|line| {
+                !line.starts_with(&format!("{key}="))
+                    && !line.starts_with(&format!("# {key} is not set"))
+            })
             .map(str::to_owned)
             .collect::<Vec<_>>();
         lines.push(setting.to_owned());
@@ -371,11 +452,22 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     }
     fs::write(&config_path, config).map_err(|e| format!("cannot write kernel config: {e}"))?;
     make(&[OsStr::new("olddefconfig")], "kernel olddefconfig")?;
-    let jobs = std::thread::available_parallelism().map(usize::from).unwrap_or(2).to_string();
-    make(&[OsStr::new("-j"), OsStr::new(&jobs), OsStr::new("bzImage")], "building upstream Linux bzImage")?;
+    let jobs = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(2)
+        .to_string();
+    make(
+        &[OsStr::new("-j"), OsStr::new(&jobs), OsStr::new("bzImage")],
+        "building upstream Linux bzImage",
+    )?;
     let image = build.join("arch/x86/boot/bzImage");
-    if !image.is_file() { return Err(format!("kernel build produced no {}", image.display())); }
-    println!("Built local upstream Linux {version} ({}) without fetching source.", arch.as_str());
+    if !image.is_file() {
+        return Err(format!("kernel build produced no {}", image.display()));
+    }
+    println!(
+        "Built local upstream Linux {version} ({}) without fetching source.",
+        arch.as_str()
+    );
     Ok(image)
 }
 
@@ -387,10 +479,13 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
         ));
     }
     let kernel = build_upstream_kernel(arch)?;
-    let kernel_version = kernel.ancestors()
+    let kernel_version = kernel
+        .ancestors()
         .filter_map(|path| path.file_name().and_then(OsStr::to_str))
-        .find_map(|name| name.strip_prefix("build-")
-            .and_then(|value| value.rsplit_once('-').map(|(version, _)| version)))
+        .find_map(|name| {
+            name.strip_prefix("build-")
+                .and_then(|value| value.rsplit_once('-').map(|(version, _)| version))
+        })
         .ok_or_else(|| "cannot determine built kernel version".to_owned())?
         .to_owned();
 
@@ -652,7 +747,9 @@ fn execute() -> Result<(), String> {
             run_cargo(&["fmt", "--all", "--", "--check"], "format check")
         }
         "vendor-kernel" => {
-            if args.next().is_some() { return Err("vendor-kernel accepts no extra arguments".to_owned()); }
+            if args.next().is_some() {
+                return Err("vendor-kernel accepts no extra arguments".to_owned());
+            }
             vendor_kernel_source()
         }
         "image" => {

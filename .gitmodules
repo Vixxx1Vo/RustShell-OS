@@ -1,3 +1,0 @@
-[submodule "kernel/linux"]
-	path = kernel/linux
-	url = https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
