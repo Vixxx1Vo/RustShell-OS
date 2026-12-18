@@ -802,7 +802,7 @@ fn check_logs() -> (usize, usize) {
     (warnings, errors)
 }
 
-fn doctor() {
+fn doctor() -> bool {
     println!("RustShell-OS Doctor — hardware, drivers, files and logs");
     println!("CPU: {}", cpu_model());
     println!("CPU threads: {}", cpu_threads());
@@ -836,14 +836,24 @@ fn doctor() {
     println!(
         "Doctor finished. Virtual devices and hardware without a Linux driver may be expected."
     );
+    file_errors == 0 && log_errors == 0
 }
 
-pub fn run(mode: Mode) {
+pub fn run(mode: Mode) -> bool {
     match mode {
-        Mode::Fetch => fetch(),
+        Mode::Fetch => {
+            fetch();
+            true
+        }
         Mode::Doctor => doctor(),
-        Mode::Memory => print_memory(),
-        Mode::Ecc => print_ecc(),
+        Mode::Memory => {
+            print_memory();
+            true
+        }
+        Mode::Ecc => {
+            print_ecc();
+            true
+        }
     }
 }
 
