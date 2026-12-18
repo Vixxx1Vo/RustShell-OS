@@ -2,7 +2,7 @@
 
 RustShell-Os is a console-first Linux distribution foundation. Project-owned system utilities and build orchestration are written in Rust. It uses an unmodified upstream Linux kernel downloaded from kernel.org, Alpine Linux userspace, and supports 32-bit x86 and x86_64.
 
-**Status:** the repository contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, and a Rust-native initramfs/ISO builder. The image builder downloads and compiles vanilla upstream Linux from kernel.org. Kernel compilation and full ISO/QEMU boot validation still need to be run; do not treat the image pipeline as verified until those tests pass.
+**Status:** the repository contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, and a Rust-native initramfs/ISO builder. The image builder resolves the latest stable upstream Linux release from kernel.org at build time, downloads its official source archive, and compiles it without project patches. A specific release can be pinned with `RUSTSHELL_KERNEL_VERSION`. Kernel compilation and full ISO/QEMU boot validation still need to be run; do not treat the image pipeline as verified until those tests pass.
 
 ## Design
 
@@ -93,7 +93,7 @@ cargo xtask test
 cargo xtask fmt
 ```
 
-Create a bootable ISO from an Alpine minirootfs archive. The image builder downloads the pinned upstream Linux source from kernel.org and compiles it locally:
+Create a bootable ISO from an Alpine minirootfs archive. The image builder queries `https://www.kernel.org/releases.json`, selects `latest_stable.version`, downloads that official kernel.org source archive, and compiles it locally. It does not select mainline release candidates or linux-next. To reproduce a build or pin a tested release, set `RUSTSHELL_KERNEL_VERSION`:
 
 ```text
 cargo xtask image x86_64 alpine-minirootfs.tar.gz
@@ -101,7 +101,7 @@ cargo xtask smoke x86_64 target/rustshell-x86_64.iso
 cargo xtask qemu x86_64 target/rustshell-x86_64.iso
 ```
 
-For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs. Set `RUSTSHELL_KERNEL_VERSION` to select another upstream kernel.org release; the default is pinned to Linux 7.3.9. The image builder:
+For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs. By default, every image build selects the latest stable kernel.org release. Set `RUSTSHELL_KERNEL_VERSION` to pin a specific upstream release. The resolved version is recorded in `/etc/rustshell/kernel-version` inside the image. The image builder:
 
 1. Cross-builds all Rust workspace binaries for the selected musl target.
 2. Extracts the supplied Alpine minirootfs.
@@ -112,7 +112,7 @@ For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs. Set `RUSTSHELL
 
 Required host tools: `curl`, `tar`, GNU `make`, an x86-capable C toolchain, kernel build dependencies (`bc`, `bison`, `flex`, OpenSSL and ELF development headers), `grub-mkrescue`, and `xorriso`; QEMU is required for the smoke test. Only the Alpine minirootfs archive must be supplied: the kernel is fetched from the official kernel.org archive and built locally without project patches. Cross-compilation can use `cross`; set `RUSTSHELL_CARGO=cross`. Set `RUSTSHELL_ALPINE_BRANCH` to override the default repository branch (`v3.25`).
 
-The repository currently has Rust workspace CI for both targets. Full kernel compilation, ISO production, and QEMU boot testing are not yet wired into GitHub Actions; use the `xtask` commands above on a Linux build host with the required dependencies.
+The repository currently has Rust workspace CI for both targets. Full kernel compilation, ISO production, and QEMU boot testing are not yet wired into GitHub Actions; use the `xtask` commands above on a Linux build host with the required dependencies. Runtime kernel self-updating is not implemented yet: the current image is a live initramfs without a persistent boot partition or installer. That must be added before an installed system can safely stage a new kernel, update its bootloader entry, and retain a rollback kernel.
 
 ## Hardware initialization
 
@@ -140,7 +140,7 @@ NVIDIA modules are not bundled.
 ## Current limitations
 
 - The image builder compiles an upstream kernel.org source release with a baseline architecture defconfig plus the options required for initramfs, userspace, and device discovery. It does not carry project-owned kernel patches.
-- The initial image is a live initramfs-based system, not an installer and not a persistent disk installation.
+- The initial image is a live initramfs-based system, not an installer and not a persistent disk installation. Kernel.org latest-stable selection happens when building an image; it does not update a running live system.
 - No desktop environment is bundled; Cage and graphics packages must be installed into the Alpine rootfs separately if graphical sessions are desired.
 - Arch compatibility is available on x86_64 through an explicitly bootstrapped, volatile chroot root; it is not a hardened container and does not yet persist across reboot.
 - QEMU smoke testing only checks that PID 1 reaches its console banner. It is not a full hardware compatibility test.
