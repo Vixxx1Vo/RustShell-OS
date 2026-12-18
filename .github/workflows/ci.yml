@@ -93,6 +93,17 @@ jobs:
         run: cargo xtask image x86_64 /tmp/alpine-minirootfs.tar.gz
       - name: Boot the ISO in QEMU
         run: cargo xtask smoke x86_64 target/rustshell-x86_64.iso
+      - name: Upload bootable ISO and serial diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustShell-OS-x86_64-ISO
+          path: |
+            target/rustshell-x86_64.iso
+            target/rustshell-x86_64-serial.log
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 14
 
   vendor-kernel-source:
     name: Import full Linux source into repository
