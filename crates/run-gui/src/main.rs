@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -30,6 +30,24 @@ fn current_tty() -> io::Result<PathBuf> {
             "the controlling terminal is not a character device",
         ));
     }
+    Ok(path)
+}
+
+fn ensure_runtime_dir() -> io::Result<PathBuf> {
+    let uid = unsafe { libc::getuid() };
+    let path = env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
+
+    fs::create_dir_all(&path)?;
+    let metadata = fs::metadata(&path)?;
+    if !metadata.is_dir() || metadata.uid() != uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} must be a directory owned by uid {uid}", path.display()),
+        ));
+    }
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
     Ok(path)
 }
 
@@ -94,6 +112,14 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    let runtime_dir = match ensure_runtime_dir() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("run-gui: cannot prepare XDG_RUNTIME_DIR: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+
     let cage = env::var_os("RUSTSHELL_CAGE").unwrap_or_else(|| OsString::from("cage"));
     eprintln!(
         "run-gui: starting {:?} on active console {}",
@@ -105,6 +131,7 @@ fn main() -> ExitCode {
     // compositor resources and any Xwayland instance it started are released.
     // No shell is involved: arguments are passed directly as OS strings.
     let status = Command::new(&cage)
+        .env("XDG_RUNTIME_DIR", &runtime_dir)
         .arg("--")
         .arg(&application)
         .args(&application_args)
