@@ -341,6 +341,8 @@ fn print_ecc() {
         println!("EDAC:      unavailable (no memory-controller interface exposed)");
     } else {
         println!("EDAC:      memory-controller interface detected");
+        let mut corrected_total = 0_u64;
+        let mut uncorrected_total = 0_u64;
         match fs::read_dir(edac) {
             Ok(controllers) => {
                 for controller in controllers.flatten() {
@@ -360,7 +362,48 @@ fn print_ecc() {
                                 && (filename.contains("ce_") || filename.contains("ue_"))
                             {
                                 if let Some(value) = read(file.path()) {
+                                    if let Ok(count) = value.parse::<u64>() {
+                                        if filename.contains("ce_") {
+                                            corrected_total = corrected_total.saturating_add(count);
+                                        } else if filename.contains("ue_") {
+                                            uncorrected_total =
+                                                uncorrected_total.saturating_add(count);
+                                        }
+                                    }
                                     println!("    {filename}: {value}");
+                                }
+                            }
+                        }
+                    }
+                    if let Ok(dimms) = fs::read_dir(&path) {
+                        for dimm in dimms.flatten() {
+                            let dimm_path = dimm.path();
+                            let dimm_name = dimm.file_name().to_string_lossy().into_owned();
+                            if !dimm_name.starts_with("dimm") {
+                                continue;
+                            }
+                            let label = read(dimm_path.join("dimm_label"))
+                                .unwrap_or_else(|| dimm_name.clone());
+                            let memory_type = read(dimm_path.join("dimm_mem_type"))
+                                .unwrap_or_else(|| "type unknown".to_owned());
+                            let mode = read(dimm_path.join("dimm_edac_mode"))
+                                .unwrap_or_else(|| "ECC mode unknown".to_owned());
+                            println!("    DIMM {label}: {memory_type}, {mode}");
+                            for (counter, is_corrected) in [
+                                ("dimm_ce_count", true),
+                                ("dimm_ue_count", false),
+                            ] {
+                                if let Some(value) = read(dimm_path.join(counter)) {
+                                    if let Ok(count) = value.parse::<u64>() {
+                                        if is_corrected {
+                                            corrected_total =
+                                                corrected_total.saturating_add(count);
+                                        } else {
+                                            uncorrected_total =
+                                                uncorrected_total.saturating_add(count);
+                                        }
+                                    }
+                                    println!("      {counter}: {value}");
                                 }
                             }
                         }
@@ -368,6 +411,15 @@ fn print_ecc() {
                 }
             }
             Err(error) => println!("  cannot enumerate EDAC controllers: {error}"),
+        }
+        println!("ECC corrected errors:   {corrected_total}");
+        println!("ECC uncorrected errors: {uncorrected_total}");
+        if uncorrected_total > 0 {
+            println!("[CRITICAL] Uncorrected ECC errors have been reported.");
+        } else if corrected_total > 0 {
+            println!("[WARN] Corrected ECC errors have been reported; inspect DIMMs and memory channels.");
+        } else {
+            println!("[ OK ] No EDAC error counters currently reported.");
         }
     }
 
