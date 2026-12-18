@@ -433,10 +433,41 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         "CONFIG_SERIAL_8250_CONSOLE=y",
         "CONFIG_MODULES=y",
         "CONFIG_KMOD=y",
+        "CONFIG_CGROUPS=y",
+        "CONFIG_CGROUP_PIDS=y",
+        "CONFIG_CGROUP_CPUACCT=y",
+        "CONFIG_CGROUP_FREEZER=y",
         "CONFIG_PSI=y",
         "CONFIG_MEMCG=y",
         "CONFIG_EDAC=y",
-        "CONFIG_EDAC_AMD64=m",
+        "CONFIG_EDAC_AMD64=y",
+        "CONFIG_VIRTIO=y",
+        "CONFIG_VIRTIO_PCI=y",
+        "CONFIG_VIRTIO_BLK=y",
+        "CONFIG_VIRTIO_NET=y",
+        "CONFIG_VIRTIO_CONSOLE=y",
+        "CONFIG_VIRTIO_GPU=m",
+        "CONFIG_BLK_DEV_NVME=m",
+        "CONFIG_ATA=m",
+        "CONFIG_SATA_AHCI=m",
+        "CONFIG_USB_XHCI_HCD=m",
+        "CONFIG_USB_HID=m",
+        "CONFIG_HID_GENERIC=m",
+        "CONFIG_INPUT_EVDEV=y",
+        "CONFIG_SERIO_I8042=y",
+        "CONFIG_MOUSE_PS2=m",
+        "CONFIG_DRM=m",
+        "CONFIG_DRM_AMDGPU=m",
+        "CONFIG_DRM_I915=m",
+        "CONFIG_DRM_NOUVEAU=m",
+        "CONFIG_E1000=m",
+        "CONFIG_E1000E=m",
+        "CONFIG_R8169=m",
+        "CONFIG_IGB=m",
+        "CONFIG_IWLWIFI=m",
+        "CONFIG_ATH9K=m",
+        "CONFIG_ATH10K=m",
+        "CONFIG_ATH11K=m",
         "CONFIG_EDAC_GHES=y",
         "CONFIG_ACPI_APEI=y",
         "CONFIG_ACPI_APEI_GHES=y",
@@ -464,8 +495,13 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         .unwrap_or(2)
         .to_string();
     make(
-        &[OsStr::new("-j"), OsStr::new(&jobs), OsStr::new("bzImage")],
-        "building upstream Linux bzImage",
+        &[
+            OsStr::new("-j"),
+            OsStr::new(&jobs),
+            OsStr::new("bzImage"),
+            OsStr::new("modules"),
+        ],
+        "building upstream Linux kernel and modules",
     )?;
     let image = build.join("arch/x86/boot/bzImage");
     if !image.is_file() {
@@ -518,6 +554,15 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
     let iso_root = staging.join("iso");
     ensure_directory(&rootfs)?;
 
+    let kernel_build = kernel
+        .ancestors()
+        .find(|path| {
+            path.file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|name| name.starts_with("build-"))
+        })
+        .ok_or_else(|| "cannot locate kernel build directory".to_owned())?;
+
     let status = Command::new("tar")
         .arg("-xzf")
         .arg(alpine_archive)
@@ -527,6 +572,27 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
         .map_err(|e| format!("cannot start tar to unpack Alpine minirootfs: {e}"))?;
     if !status.success() {
         return Err(format!("Alpine minirootfs extraction failed with {status}"));
+    }
+
+    let kernel_source = PathBuf::from("kernel/linux");
+    let rootfs_absolute = rootfs
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve rootfs path: {error}"))?;
+    let kernel_arch = match arch {
+        ImageArch::X86 => "x86",
+        ImageArch::X86_64 => "x86_64",
+    };
+    let module_status = Command::new("make")
+        .arg("-C")
+        .arg(&kernel_source)
+        .arg(format!("O={}", kernel_build.display()))
+        .arg(format!("ARCH={kernel_arch}"))
+        .arg(format!("INSTALL_MOD_PATH={}", rootfs_absolute.display()))
+        .arg("modules_install")
+        .status()
+        .map_err(|error| format!("cannot start kernel modules_install: {error}"))?;
+    if !module_status.success() {
+        return Err(format!("installing Linux kernel modules failed with {module_status}"));
     }
 
     if !rootfs.join("bin/ash").exists() && !rootfs.join("bin/sh").exists() {
