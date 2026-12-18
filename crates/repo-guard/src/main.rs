@@ -253,7 +253,7 @@ struct BindMounts {
 impl BindMounts {
     fn attach(root: &Path) -> Result<Self, String> {
         let mut mounts = Self { targets: Vec::new() };
-        for name in ["dev", "proc", "sys"] {
+        for name in ["dev", "proc", "sys", "run", "tmp"] {
             let source = Path::new("/").join(name);
             let target = root.join(name);
             fs::create_dir_all(&target)
@@ -328,6 +328,18 @@ fn run_arch_command(
         .env("HOME", "/root")
         .env("LANG", "C.UTF-8")
         .current_dir("/");
+    for key in [
+        "WAYLAND_DISPLAY",
+        "DISPLAY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "PULSE_SERVER",
+        "XAUTHORITY",
+    ] {
+        if let Some(value) = env::var_os(key) {
+            command.env(key, value);
+        }
+    }
     unsafe {
         command.pre_exec(move || {
             if libc::chroot(root_c.as_ptr()) != 0 {
