@@ -51,11 +51,11 @@ The Alpine system remains the host userspace. Arch applications run in a separat
 On an x86_64 installation, install the small host-side bootstrap tools and initialize the Arch root:
 
 ```text
-repo-guard apk add curl zstd
+repo-guard apk add curl zstd tar
 repo-guard arch-bootstrap
 repo-guard pacman -Syu
 repo-guard pacman -S firefox
-repo-guard arch /usr/bin/firefox
+run-gui repo-guard arch /usr/bin/firefox
 ```
 
 - `arch-bootstrap` downloads the official Arch x86_64 bootstrap archive, extracts it into the configured Arch root, copies the host DNS resolver configuration, initializes the Arch keyring, and installs the current `archlinux-keyring`.
@@ -66,7 +66,7 @@ repo-guard arch /usr/bin/firefox
 - The current system boots from an initramfs-based live image. The Arch root is therefore volatile and will be lost on reboot until persistent storage is implemented.
 - Arch support is disabled on 32-bit x86.
 
-The bootstrap requires network access and the host-side `curl`, `zstd`, and `tar` utilities. If bootstrap fails partway through, inspect the configured Arch root before retrying; the command refuses to overwrite a non-empty incomplete directory.
+The bootstrap requires network access and the host-side `curl`, `zstd`, and GNU-compatible `tar` utilities. If bootstrap fails partway through, inspect the configured Arch root before retrying; the command refuses to overwrite a non-empty incomplete directory.
 
 ### `run-gui` — temporary graphical session
 
