@@ -262,10 +262,10 @@ fn latest_stable_kernel_version() -> Result<String, String> {
     }
     let document = String::from_utf8(metadata.stdout)
         .map_err(|error| format!("kernel.org returned non-UTF-8 release metadata: {error}"))?;
-    let stable = document.split_once("\\"latest_stable\\"")
+    let stable = document.split_once("\"latest_stable\"")
         .map(|(_, tail)| tail)
         .ok_or_else(|| "kernel.org releases.json has no latest_stable entry".to_owned())?;
-    let version_field = stable.split_once("\\"version\\"")
+    let version_field = stable.split_once("\"version\"")
         .map(|(_, tail)| tail)
         .ok_or_else(|| "kernel.org latest_stable entry has no version".to_owned())?;
     let value = version_field.split_once(':')
