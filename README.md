@@ -9,7 +9,7 @@ RustShell-Os is a console-first Linux distribution foundation. Project-owned sys
 - Boot directly to a text virtual terminal; no desktop starts automatically.
 - Run `rustshell-init` as PID 1.
 - Launch a graphical app only on request: `run-gui <application> [arguments...]`.
-- Use Alpine `apk`, with runtime architecture detection and repository validation.
+- Use Alpine `apk` on both x86 and x86_64; expose `pacman` only on x86_64 through an architecture-gated frontend.
 - Keep project-owned userspace utilities and build orchestration in Rust. The upstream Linux kernel is consumed as-is, including its native C source and Kbuild Makefiles.
 - Build for `i686-unknown-linux-musl` and `x86_64-unknown-linux-musl`.
 
@@ -42,7 +42,13 @@ repo-guard apk add busybox
 
 Alpine repository entries normally end in `/main` or `/community`; apk-tools appends the architecture while retrieving package indexes. The architecture pin therefore belongs in apk's `--arch` option, not in a rewritten mirror URL.
 
-Set `RUSTSHELL_APK_REPOSITORIES` to select an alternate repositories file. Use `repo-guard apk` for package operations.
+Set `RUSTSHELL_APK_REPOSITORIES` to select an alternate repositories file. Use `repo-guard apk` for Alpine package operations on both architectures. On x86_64 only, `repo-guard pacman` forwards to an installed Pacman client. Pacman must use a separately provisioned Arch-compatible root (or equivalent isolated environment): Arch packages are not Alpine APKs and must not be installed into the Alpine root filesystem. On 32-bit x86, Pacman is deliberately disabled.
+
+### `repo-guard pacman` — x86_64-only Arch package frontend
+
+- Available only when the running kernel reports x86_64; 32-bit x86 is rejected before execution.
+- Forwards arguments to an installed `pacman` executable.
+- Pacman packages belong to an Arch-compatible root filesystem, not the Alpine rootfs. The frontend does not convert packages or make glibc-based Arch binaries run natively on Alpine/musl. A dedicated Arch root/container integration is still required before Pacman can install usable applications.
 
 ### `run-gui` — temporary graphical session
 
