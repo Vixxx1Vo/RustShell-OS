@@ -75,7 +75,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Download and unpack latest stable Linux source
-        run: cargo run --locked -p xtask -- vendor-kernel
+        run: cargo run -p xtask -- vendor-kernel
       - name: Replace Git submodule with ordinary source directory
         run: |
           git rm --cached -f kernel/linux
