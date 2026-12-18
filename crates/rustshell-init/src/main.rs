@@ -1,3 +1,4 @@
+use std::ffi::CString;
 use std::io;
 use std::path::Path;
 use std::process::{Child, Command};
@@ -11,12 +12,17 @@ use rustix::system::sethostname;
 fn mount_fs(target: &str, filesystem: &str, data: Option<&str>) -> io::Result<()> {
     std::fs::create_dir_all(target)?;
 
+    let data = data
+        .map(CString::new)
+        .transpose()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid mount data"))?;
+
     match mount(
         "none",
         Path::new(target),
         filesystem,
         MountFlags::empty(),
-        data,
+        data.as_deref(),
     ) {
         Ok(()) => Ok(()),
         Err(error) if error == rustix::io::Errno::BUSY => Ok(()),
