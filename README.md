@@ -1,8 +1,8 @@
 # RustShell-Os
 
-RustShell-Os is a console-first Linux distribution foundation. Project-owned system utilities and build orchestration are written in Rust. It targets Alpine Linux userspace and supports 32-bit x86 and x86_64.
+RustShell-Os is a console-first Linux distribution foundation. Project-owned system utilities and build orchestration are written in Rust. It uses an unmodified upstream Linux kernel downloaded from kernel.org, Alpine Linux userspace, and supports 32-bit x86 and x86_64.
 
-> **Status:** the repository now contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, a Rust-native initramfs/ISO builder, and automated x86 + x86_64 image workflows. GitHub Actions builds each image and attempts a QEMU boot smoke test. Hardware validation and a polished installer remain future work; do not treat an unverified workflow artifact as production-ready.
+ > **Status:** the repository contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, and a Rust-native initramfs/ISO builder. The image builder downloads and compiles vanilla upstream Linux from kernel.org. Kernel compilation and full ISO/QEMU boot validation still need to be run; do not treat the image pipeline as verified until those tests pass.
 
 ## Design
 
@@ -77,7 +77,7 @@ cargo xtask smoke x86_64 target/rustshell-x86_64.iso
 cargo xtask qemu x86_64 target/rustshell-x86_64.iso
 ```
 
-For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs/kernel. The image builder:
+For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs. Set `RUSTSHELL_KERNEL_VERSION` to select another upstream kernel.org release; the default is pinned to Linux 7.3.9. The image builder:
 
 1. Cross-builds all Rust workspace binaries for the selected musl target.
 2. Extracts the supplied Alpine minirootfs.
@@ -86,9 +86,9 @@ For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs/kernel. The ima
 5. Creates a Linux `newc` initramfs, including early console device nodes.
 6. Writes a GRUB menu and invokes `grub-mkrescue` to produce a hybrid ISO.
 
-Required host tools: `tar`, `grub-mkrescue`, `xorriso`; QEMU is required for the smoke test. A matching Linux kernel and Alpine minirootfs archive must be supplied. Cross-compilation can use `cross`; set `RUSTSHELL_CARGO=cross`. Set `RUSTSHELL_ALPINE_BRANCH` to override the default repository branch (`v3.25`).
+Required host tools: `curl`, `tar`, GNU `make`, an x86-capable C toolchain, kernel build dependencies (`bc`, `bison`, `flex`, OpenSSL and ELF development headers), `grub-mkrescue`, and `xorriso`; QEMU is required for the smoke test. Only the Alpine minirootfs archive must be supplied: the kernel is fetched from the official kernel.org archive and built locally without project patches. Cross-compilation can use `cross`; set `RUSTSHELL_CARGO=cross`. Set `RUSTSHELL_ALPINE_BRANCH` to override the default repository branch (`v3.25`).
 
-The repository currently has cross-compilation CI for both Rust targets. Automated ISO production and QEMU boot testing are not wired into GitHub Actions yet; use the `xtask` commands above when the required host tools, Alpine rootfs, and matching kernel are available.
+The repository currently has Rust workspace CI for both targets. Full kernel compilation, ISO production, and QEMU boot testing are not yet wired into GitHub Actions; use the `xtask` commands above on a Linux build host with the required dependencies.
 
 ## Hardware initialization
 
@@ -115,7 +115,7 @@ NVIDIA modules are not bundled.
 
 ## Current limitations
 
-- The image builder consumes a separately supplied kernel and Alpine minirootfs; it does not compile the Linux kernel.
+- The image builder compiles an upstream kernel.org source release with a baseline architecture defconfig plus the options required for initramfs, userspace, and device discovery. It does not carry project-owned kernel patches.
 - The initial image is a live initramfs-based system, not an installer and not a persistent disk installation.
 - No desktop environment is bundled; Cage and graphics packages must be installed into the rootfs separately if graphical sessions are desired.
 - QEMU smoke testing only checks that PID 1 reaches its console banner. It is not a full hardware compatibility test.
