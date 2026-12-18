@@ -603,7 +603,6 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         "CONFIG_X86_ACPI_CPUFREQ=m",
         "CONFIG_SERIO_I8042=y",
         "CONFIG_MOUSE_PS2=m",
-        "CONFIG_DRM=m",
         "CONFIG_DRM_AMDGPU=m",
         "CONFIG_DRM_I915=m",
         "CONFIG_DRM_NOUVEAU=m",
@@ -630,6 +629,7 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     required.extend([
         "CONFIG_RUST=y",
         "CONFIG_SAMPLES=y",
+        "CONFIG_SAMPLES_RUST=y",
         "CONFIG_SAMPLE_RUST_MINIMAL=m",
     ]);
     let config_path = build.join(".config");
@@ -657,8 +657,17 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         )?;
         let resolved = fs::read_to_string(&config_path)
             .map_err(|error| format!("cannot re-read resolved kernel config: {error}"))?;
-        if !resolved.lines().any(|line| line == "CONFIG_RUST=y") {
-            return Err("CONFIG_RUST was not accepted by Kconfig; Rust kernel support is unavailable for this toolchain/kernel configuration".to_owned());
+        for setting in [
+            "CONFIG_RUST=y",
+            "CONFIG_SAMPLES_RUST=y",
+            "CONFIG_SAMPLE_RUST_MINIMAL=m",
+            "CONFIG_DRM=y",
+        ] {
+            if !resolved.lines().any(|line| line == setting) {
+                return Err(format!(
+                    "kernel Kconfig did not retain required setting {setting}; refusing to build an incomplete RustShell kernel"
+                ));
+            }
         }
     }
     let jobs = std::thread::available_parallelism()
