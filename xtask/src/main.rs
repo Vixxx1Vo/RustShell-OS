@@ -460,12 +460,17 @@ fn check_rust_kernel_toolchain() -> Result<(), String> {
         let output = Command::new(program)
             .arg(argument)
             .output()
-            .map_err(|error| format!("Rust-for-Linux requires {program}; cannot execute it: {error}"))?;
+            .map_err(|error| {
+                format!("Rust-for-Linux requires {program}; cannot execute it: {error}")
+            })?;
         if !output.status.success() {
             return Err(format!("Rust-for-Linux tool {program} {argument} failed"));
         }
         let version = String::from_utf8_lossy(&output.stdout);
-        println!("Rust-for-Linux toolchain: {program}: {}", version.lines().next().unwrap_or("version unavailable"));
+        println!(
+            "Rust-for-Linux toolchain: {program}: {}",
+            version.lines().next().unwrap_or("version unavailable")
+        );
     }
 
     let sysroot = Command::new("rustc")
@@ -489,15 +494,15 @@ fn check_rust_kernel_toolchain() -> Result<(), String> {
 
 fn check_rust_toolchain() -> Result<(), String> {
     check_rust_kernel_toolchain()?;
+    let output = Command::new("rustup")
+        .args(["target", "list", "--installed"])
+        .output()
+        .map_err(|error| format!("cannot query rustup targets: {error}"))?;
+    if !output.status.success() {
+        return Err("rustup target list --installed failed".to_owned());
+    }
+    let installed = String::from_utf8_lossy(&output.stdout);
     for target in [X64_TARGET, X86_TARGET] {
-        let output = Command::new("rustup")
-            .args(["target", "list", "--installed"])
-            .output()
-            .map_err(|error| format!("cannot query rustup targets: {error}"))?;
-        if !output.status.success() {
-            return Err("rustup target list --installed failed".to_owned());
-        }
-        let installed = String::from_utf8_lossy(&output.stdout);
         if !installed.lines().any(|line| line.trim() == target) {
             return Err(format!(
                 "Rust target {target} is missing; install it with 'rustup target add {target}'"
