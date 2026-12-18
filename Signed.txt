@@ -21,14 +21,4 @@ Key Features
 * Simple and intuitive command-line environment.
 * Focus on stability, reliability, and performance.
 
-Development Status
-
-RustShell-Os is currently under active development. Its architecture, core components, and functionality are being gradually implemented.
-
-License
-
-To be determined.
-
-⸻
-
 Создатель пидорас.
