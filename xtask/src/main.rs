@@ -449,6 +449,21 @@ fn vendor_kernel_source() -> Result<(), String> {
     Ok(())
 }
 
+fn check_rust_kernel_toolchain() -> Result<(), String> {
+    for (program, argument) in [("rustc", "--version"), ("bindgen", "--version"), ("clang", "--version"), ("llvm-config", "--version")] {
+        let output = Command::new(program)
+            .arg(argument)
+            .output()
+            .map_err(|error| format!("Rust-for-Linux requires {program}; cannot execute it: {error}"))?;
+        if !output.status.success() {
+            return Err(format!("Rust-for-Linux tool {program} {argument} failed"));
+        }
+        let version = String::from_utf8_lossy(&output.stdout);
+        println!("Rust-for-Linux toolchain: {program}: {}", version.lines().next().unwrap_or("version unavailable"));
+    }
+    Ok(())
+}
+
 fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     let source = PathBuf::from("kernel/linux");
     if !source.join("Makefile").is_file() {
@@ -479,6 +494,7 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot resolve kernel build directory: {error}"))?;
     let make = |arguments: &[&OsStr], label: &str| -> Result<(), String> {
         let status = Command::new("make")
+            .arg("LLVM=1")
             .arg("-C")
             .arg(&source)
             .arg(format!("O={}", build.display()))
@@ -495,7 +511,7 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     if !build.join(".config").is_file() {
         make(&[OsStr::new(config_target)], "kernel defconfig")?;
     }
-    let required = [
+    let mut required = vec![
         "CONFIG_BLK_DEV_INITRD=y",
         "CONFIG_DEVTMPFS=y",
         "CONFIG_DEVTMPFS_MOUNT=y",
@@ -568,6 +584,14 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         "CONFIG_ACPI_APEI=y",
         "CONFIG_ACPI_APEI_GHES=y",
     ];
+    if arch == ImageArch::X86_64 {
+        check_rust_kernel_toolchain()?;
+        required.extend([
+            "CONFIG_RUST=y",
+            "CONFIG_SAMPLES=y",
+            "CONFIG_SAMPLE_RUST_MINIMAL=m",
+        ]);
+    }
     let config_path = build.join(".config");
     let mut config =
         fs::read_to_string(&config_path).map_err(|e| format!("cannot read kernel config: {e}"))?;
@@ -586,6 +610,14 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     }
     fs::write(&config_path, config).map_err(|e| format!("cannot write kernel config: {e}"))?;
     make(&[OsStr::new("olddefconfig")], "kernel olddefconfig")?;
+    if arch == ImageArch::X86_64 {
+        make(&[OsStr::new("rustavailable")], "checking Rust-for-Linux toolchain compatibility")?;
+        let resolved = fs::read_to_string(&config_path)
+            .map_err(|error| format!("cannot re-read resolved kernel config: {error}"))?;
+        if !resolved.lines().any(|line| line == "CONFIG_RUST=y") {
+            return Err("CONFIG_RUST was not accepted by Kconfig; Rust kernel support is unavailable for this toolchain/kernel configuration".to_owned());
+        }
+    }
     let jobs = std::thread::available_parallelism()
         .map(usize::from)
         .unwrap_or(2)
@@ -602,6 +634,9 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     let image = build.join("arch/x86/boot/bzImage");
     if !image.is_file() {
         return Err(format!("kernel build produced no {}", image.display()));
+    }
+    if arch == ImageArch::X86_64 && !build.join("samples/rust/rust_minimal.ko").is_file() {
+        return Err("CONFIG_RUST is enabled but the Rust minimal kernel sample module was not built; refusing to ship a kernel without a verified Rust module".to_owned());
     }
     println!(
         "Built local upstream Linux {version} ({}) without fetching source.",
