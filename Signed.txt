@@ -1,4 +1,34 @@
-Made By Vixxx1Vo.
-Open source. On Rust.
+RustShell-Os
 
-Создатель пидорас
+RustShell-Os is a minimalist Linux distribution focused on simplicity, performance, efficiency, and low resource consumption.
+
+Project Information
+
+* Name: RustShell-Os
+* Type: Linux Distribution
+* Primary Programming Language: Rust
+* Architecture: x86_64
+* Interface: CLI (Command Line Interface)
+* Foundation: Linux Kernel
+* Main Goal: To create a lightweight, fast, and functional operating system with minimal unnecessary components.
+
+Key Features
+
+* Minimalist system architecture.
+* Custom system utilities written in Rust.
+* Low RAM consumption.
+* No unnecessary software or components.
+* Simple and intuitive command-line environment.
+* Focus on stability, reliability, and performance.
+
+Development Status
+
+RustShell-Os is currently under active development. Its architecture, core components, and functionality are being gradually implemented.
+
+License
+
+To be determined.
+
+⸻
+
+Создатель пидорас.
