@@ -88,7 +88,7 @@ For 32-bit x86, use `x86` and the matching x86 Alpine minirootfs/kernel. The ima
 
 Required host tools: `tar`, `grub-mkrescue`, `xorriso`; QEMU is required for the smoke test. A matching Linux kernel and Alpine minirootfs archive must be supplied. Cross-compilation can use `cross`; set `RUSTSHELL_CARGO=cross`. Set `RUSTSHELL_ALPINE_BRANCH` to override the default repository branch (`v3.25`).
 
-GitHub Actions workflow `.github/workflows/image.yml` builds both x86 and x86_64 images from Alpine 3.25.1, boots each under QEMU, and uploads ISO artifacts when the smoke test passes. Artifacts are retained for 14 days.
+The repository currently has cross-compilation CI for both Rust targets. Automated ISO production and QEMU boot testing are not wired into GitHub Actions yet; use the `xtask` commands above when the required host tools, Alpine rootfs, and matching kernel are available.
 
 ## Hardware initialization
 
