@@ -1,0 +1,11 @@
+/target/
+/**/target/
+/dist/
+*.iso
+*.img
+*.qcow2
+*.raw
+*.log
+.DS_Store
+.idea/
+.vscode/
