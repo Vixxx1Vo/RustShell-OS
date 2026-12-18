@@ -65,6 +65,35 @@ jobs:
           sudo env RUSTSHELL_ARCH_ROOT=/var/tmp/rustshell-arch-root target/debug/repo-guard pacman --version
           test "$(sudo env RUSTSHELL_ARCH_ROOT=/var/tmp/rustshell-arch-root target/debug/repo-guard arch /usr/bin/uname -m)" = "x86_64"
 
+  image-smoke:
+    name: Build x86_64 kernel/modules and boot ISO in QEMU
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - name: Install kernel, ISO and QEMU build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential flex gcc make musl-tools \
+            libelf-dev libncurses-dev libssl-dev pkg-config \
+            kmod perl python3 rsync cpio xz-utils zstd \
+            grub-common grub-pc-bin xorriso mtools qemu-system-x86
+      - name: Download Alpine x86_64 minirootfs
+        run: |
+          curl --fail --location --retry 3 \
+            https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.0-x86_64.tar.gz \
+            --output /tmp/alpine-minirootfs.tar.gz
+      - name: Build RustShell x86_64 ISO with kernel modules
+        run: cargo xtask image x86_64 /tmp/alpine-minirootfs.tar.gz
+      - name: Boot the ISO in QEMU
+        run: cargo xtask smoke x86_64 target/rustshell-x86_64.iso
+
   vendor-kernel-source:
     name: Import full Linux source into repository
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
