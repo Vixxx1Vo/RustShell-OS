@@ -1,0 +1,63 @@
+name: Build bootable ISO
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: ${{ matrix.arch }} ISO + QEMU smoke test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86
+            alpine_arch: x86
+          - arch: x86_64
+            alpine_arch: x86_64
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install host image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes grub-pc-bin grub-efi-amd64-bin xorriso mtools qemu-system-x86
+
+      - name: Install Rust and target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: i686-unknown-linux-musl,x86_64-unknown-linux-musl
+          components: rustfmt
+
+      - name: Install cross compiler frontend
+        run: cargo install cross --locked
+
+      - name: Download Alpine minirootfs and Linux LTS kernel
+        run: |
+          base="https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/${{ matrix.alpine_arch }}"
+          curl --fail --location --retry 3 "$base/alpine-minirootfs-3.25.1-${{ matrix.alpine_arch }}.tar.gz" --output /tmp/alpine-minirootfs.tar.gz
+          curl --fail --location --retry 3 "$base/netboot/vmlinuz-lts" --output /tmp/vmlinuz-lts
+
+      - name: Build bootable ISO
+        env:
+          RUSTSHELL_CARGO: cross
+          RUSTSHELL_ALPINE_BRANCH: v3.25
+        run: cargo xtask image "${{ matrix.arch }}" /tmp/alpine-minirootfs.tar.gz /tmp/vmlinuz-lts "target/rustshell-${{ matrix.arch }}.iso"
+
+      - name: Boot ISO in QEMU
+        run: cargo xtask smoke "${{ matrix.arch }}" "target/rustshell-${{ matrix.arch }}.iso"
+
+      - name: Upload bootable ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustShell-Os-${{ matrix.arch }}-ISO
+          path: target/rustshell-${{ matrix.arch }}.iso
+          if-no-files-found: error
+          retention-days: 14
