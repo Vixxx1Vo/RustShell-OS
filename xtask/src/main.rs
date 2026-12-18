@@ -354,6 +354,19 @@ fn latest_stable_kernel_version() -> Result<String, String> {
 }
 
 fn kernel_source_version(source: &Path) -> Result<String, String> {
+    for required in [
+        "Makefile",
+        "arch/x86/Makefile",
+        "scripts/kconfig/Makefile",
+        "drivers/nvme/target/Kconfig",
+        "drivers/nvme/target/Makefile",
+    ] {
+        if !source.join(required).is_file() {
+            return Err(format!(
+                "incomplete Linux source tree: missing kernel/linux/{required}; re-import the full upstream source"
+            ));
+        }
+    }
     let makefile = fs::read_to_string(source.join("Makefile"))
         .map_err(|error| format!("cannot read local Linux Makefile: {error}"))?;
     let mut fields = [None, None, None];
