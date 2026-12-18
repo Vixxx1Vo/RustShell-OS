@@ -3,6 +3,7 @@ use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::symlink;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -243,6 +244,57 @@ fn write_initramfs(root: &Path, destination: &Path) -> Result<(), String> {
     write_newc_entry(&mut output, b"TRAILER!!!", 0, 0, 1, 0, &[], 0, 0)
         .map_err(|e| e.to_string())?;
     output.flush().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn copy_firmware_tree(source: &Path, destination: &Path) -> Result<(), String> {
+    let metadata = fs::symlink_metadata(source)
+        .map_err(|error| format!("cannot inspect firmware path {}: {error}", source.display()))?;
+    if metadata.file_type().is_symlink() {
+        let target = fs::read_link(source)
+            .map_err(|error| format!("cannot read firmware symlink {}: {error}", source.display()))?;
+        if let Some(parent) = destination.parent() {
+            ensure_directory(parent)?;
+        }
+        symlink(target, destination)
+            .map_err(|error| format!("cannot copy firmware symlink {}: {error}", source.display()))?;
+    } else if metadata.is_dir() {
+        ensure_directory(destination)?;
+        let entries = fs::read_dir(source)
+            .map_err(|error| format!("cannot list firmware directory {}: {error}", source.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            copy_firmware_tree(&entry.path(), &destination.join(entry.file_name()))?;
+        }
+    } else if metadata.is_file() {
+        if let Some(parent) = destination.parent() {
+            ensure_directory(parent)?;
+        }
+        fs::copy(source, destination).map_err(|error| {
+            format!(
+                "cannot copy firmware file {} to {}: {error}",
+                source.display(),
+                destination.display()
+            )
+        })?;
+    } else {
+        return Err(format!("unsupported firmware object: {}", source.display()));
+    }
+    Ok(())
+}
+
+fn install_optional_firmware(rootfs: &Path) -> Result<(), String> {
+    let Some(source) = env::var_os("RUSTSHELL_FIRMWARE_DIR") else {
+        println!("No external firmware bundle configured; set RUSTSHELL_FIRMWARE_DIR to include one.");
+        return Ok(());
+    };
+    let source = PathBuf::from(source);
+    if !source.is_dir() {
+        return Err(format!("RUSTSHELL_FIRMWARE_DIR is not a directory: {}", source.display()));
+    }
+    let destination = rootfs.join("lib/firmware");
+    copy_firmware_tree(&source, &destination)?;
+    println!("Installed firmware bundle from {}.", source.display());
     Ok(())
 }
 
@@ -611,6 +663,8 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
     if !module_status.success() {
         return Err(format!("installing Linux kernel modules failed with {module_status}"));
     }
+
+    install_optional_firmware(&rootfs)?;
 
     if !rootfs.join("bin/ash").exists() && !rootfs.join("bin/sh").exists() {
         return Err(
