@@ -324,7 +324,10 @@ fn run_arch_command(
     let mut command = Command::new(&executable);
     command
         .args(arguments)
-        .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin")
+        .env(
+            "PATH",
+            "/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin",
+        )
         .env("HOME", "/root")
         .env("LANG", "C.UTF-8")
         .current_dir("/");
@@ -354,7 +357,9 @@ fn run_arch_command(
     let status = command
         .status()
         .map_err(|error| format!("cannot execute {executable} inside Arch root: {error}"))?;
-    Ok(ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8))
+    Ok(ExitCode::from(
+        status.code().unwrap_or(1).clamp(0, 255) as u8
+    ))
 }
 
 fn copy_resolver_config(root: &Path) -> Result<(), String> {
@@ -368,9 +373,8 @@ fn copy_resolver_config(root: &Path) -> Result<(), String> {
             fs::remove_file(&destination).map_err(|error| error.to_string())?;
         }
     }
-    fs::copy(source, &destination).map_err(|error| {
-        format!("cannot copy host DNS configuration into Arch root: {error}")
-    })?;
+    fs::copy(source, &destination)
+        .map_err(|error| format!("cannot copy host DNS configuration into Arch root: {error}"))?;
     Ok(())
 }
 
@@ -448,7 +452,10 @@ fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
         ("pacman-key", vec!["--populate", "archlinux"]),
         ("pacman", vec!["-Sy", "--noconfirm", "archlinux-keyring"]),
     ] {
-        let arguments = args.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let arguments = args
+            .iter()
+            .map(std::ffi::OsString::from)
+            .collect::<Vec<_>>();
         let result = run_arch_command(&root, program, &arguments)?;
         if result != ExitCode::SUCCESS {
             return Err(format!("{program} {:?} failed with {result:?}", args));
