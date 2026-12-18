@@ -444,7 +444,7 @@ fn configure_arch_pacman(root: &Path) -> Result<(), String> {
     if !found_options {
         return Err("Arch pacman.conf has no [options] section".to_owned());
     }
-    let updated = format!("{}\\n", lines.join("\\n"));
+    let updated = format!("{}\n", lines.join("\n"));
     fs::write(&configuration, updated)
         .map_err(|error| format!("cannot configure Arch Pacman cache: {error}"))?;
     fs::create_dir_all("/tmp/rustshell-pacman-cache")
