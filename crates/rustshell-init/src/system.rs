@@ -355,19 +355,20 @@ fn print_ecc() {
                         "  {name}: {}",
                         read(path.join("mc_name")).unwrap_or_else(|| "controller".to_owned())
                     );
+                    let mut controller_ce = None;
+                    let mut controller_ue = None;
+                    let mut dimm_ce = 0_u64;
+                    let mut dimm_ue = 0_u64;
                     if let Ok(files) = fs::read_dir(&path) {
                         for file in files.flatten() {
                             let filename = file.file_name().to_string_lossy().into_owned();
-                            if filename.ends_with("_count")
-                                && (filename.contains("ce_") || filename.contains("ue_"))
-                            {
+                            if filename == "ce_count" || filename == "ue_count" {
                                 if let Some(value) = read(file.path()) {
                                     if let Ok(count) = value.parse::<u64>() {
-                                        if filename.contains("ce_") {
-                                            corrected_total = corrected_total.saturating_add(count);
-                                        } else if filename.contains("ue_") {
-                                            uncorrected_total =
-                                                uncorrected_total.saturating_add(count);
+                                        if filename == "ce_count" {
+                                            controller_ce = Some(count);
+                                        } else {
+                                            controller_ue = Some(count);
                                         }
                                     }
                                     println!("    {filename}: {value}");
@@ -396,11 +397,9 @@ fn print_ecc() {
                                 if let Some(value) = read(dimm_path.join(counter)) {
                                     if let Ok(count) = value.parse::<u64>() {
                                         if is_corrected {
-                                            corrected_total =
-                                                corrected_total.saturating_add(count);
+                                            dimm_ce = dimm_ce.saturating_add(count);
                                         } else {
-                                            uncorrected_total =
-                                                uncorrected_total.saturating_add(count);
+                                            dimm_ue = dimm_ue.saturating_add(count);
                                         }
                                     }
                                     println!("      {counter}: {value}");
@@ -408,6 +407,12 @@ fn print_ecc() {
                             }
                         }
                     }
+                    // Controller totals include DIMM counters on many EDAC
+                    // drivers. Prefer them and use per-DIMM sums only as fallback.
+                    corrected_total = corrected_total
+                        .saturating_add(controller_ce.unwrap_or(dimm_ce));
+                    uncorrected_total = uncorrected_total
+                        .saturating_add(controller_ue.unwrap_or(dimm_ue));
                 }
             }
             Err(error) => println!("  cannot enumerate EDAC controllers: {error}"),
