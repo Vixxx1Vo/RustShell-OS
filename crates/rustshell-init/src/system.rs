@@ -390,10 +390,9 @@ fn print_ecc() {
                             let mode = read(dimm_path.join("dimm_edac_mode"))
                                 .unwrap_or_else(|| "ECC mode unknown".to_owned());
                             println!("    DIMM {label}: {memory_type}, {mode}");
-                            for (counter, is_corrected) in [
-                                ("dimm_ce_count", true),
-                                ("dimm_ue_count", false),
-                            ] {
+                            for (counter, is_corrected) in
+                                [("dimm_ce_count", true), ("dimm_ue_count", false)]
+                            {
                                 if let Some(value) = read(dimm_path.join(counter)) {
                                     if let Ok(count) = value.parse::<u64>() {
                                         if is_corrected {
@@ -409,10 +408,10 @@ fn print_ecc() {
                     }
                     // Controller totals include DIMM counters on many EDAC
                     // drivers. Prefer them and use per-DIMM sums only as fallback.
-                    corrected_total = corrected_total
-                        .saturating_add(controller_ce.unwrap_or(dimm_ce));
-                    uncorrected_total = uncorrected_total
-                        .saturating_add(controller_ue.unwrap_or(dimm_ue));
+                    corrected_total =
+                        corrected_total.saturating_add(controller_ce.unwrap_or(dimm_ce));
+                    uncorrected_total =
+                        uncorrected_total.saturating_add(controller_ue.unwrap_or(dimm_ue));
                 }
             }
             Err(error) => println!("  cannot enumerate EDAC controllers: {error}"),
@@ -422,7 +421,9 @@ fn print_ecc() {
         if uncorrected_total > 0 {
             println!("[CRITICAL] Uncorrected ECC errors have been reported.");
         } else if corrected_total > 0 {
-            println!("[WARN] Corrected ECC errors have been reported; inspect DIMMs and memory channels.");
+            println!(
+                "[WARN] Corrected ECC errors have been reported; inspect DIMMs and memory channels."
+            );
         } else {
             println!("[ OK ] No EDAC error counters currently reported.");
         }
