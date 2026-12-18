@@ -157,14 +157,45 @@ fn uptime() -> String {
 }
 
 fn driver_for(path: &Path) -> String {
-    fs::canonicalize(path.join("driver"))
-        .ok()
-        .and_then(|target| {
-            target
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
+    let mut current = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    loop {
+        if let Ok(target) = fs::canonicalize(current.join("driver")) {
+            if let Some(name) = target.file_name() {
+                return name.to_string_lossy().into_owned();
+            }
+        }
+        if !current.pop() || current == Path::new("/sys") {
+            break;
+        }
+    }
+    "unbound".to_owned()
+}
+
+fn cpu_frequency() -> String {
+    if let Some(value) = read("/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq") {
+        if let Ok(khz) = value.parse::<u64>() {
+            return format!("{:.0} MHz", khz as f64 / 1000.0);
+        }
+    }
+    read("/proc/cpuinfo")
+        .and_then(|data| {
+            data.lines()
+                .find(|line| line.starts_with("cpu MHz"))
+                .and_then(|line| line.split_once(':'))
+                .map(|(_, value)| format!("{} MHz", value.trim()))
         })
-        .unwrap_or_else(|| "unbound".to_owned())
+        .unwrap_or_else(|| "not exposed".to_owned())
+}
+
+fn check_cpu_driver() {
+    let policy = Path::new("/sys/devices/system/cpu/cpufreq/policy0");
+    if !policy.is_dir() {
+        println!("[INFO] CPU scaling: no cpufreq policy exposed; CPU execution remains kernel-managed");
+        return;
+    }
+    let driver = read(policy.join("scaling_driver")).unwrap_or_else(|| "unknown".to_owned());
+    let governor = read(policy.join("scaling_governor")).unwrap_or_else(|| "unknown".to_owned());
+    println!("[ OK ] CPU frequency driver: {driver} (governor: {governor})");
 }
 
 fn network_names() -> Vec<String> {
@@ -386,6 +417,7 @@ fn fetch() {
     println!("Kernel:   {}", kernel());
     println!("Arch:     {}", architecture());
     println!("CPU:      {}", cpu_model());
+    println!("CPU freq: {}", cpu_frequency());
     println!("Threads:  {}", cpu_threads());
     println!(
         "Memory:   {} total / {} available",
@@ -514,16 +546,9 @@ fn check_input_devices() -> (usize, usize) {
         let path = entry.path();
         let device_name =
             read(path.join("device/name")).unwrap_or_else(|| "unnamed input".to_owned());
-        let driver = fs::canonicalize(path.join("device/driver"))
-            .ok()
-            .and_then(|value| {
-                value
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| "driver not exposed".to_owned());
+        let driver = driver_for(&path);
         println!("[INFO] Input {name}: {device_name} ({driver})");
-        if driver == "driver not exposed" {
+        if driver == "unbound" {
             missing += 1;
         }
     }
@@ -740,6 +765,8 @@ fn doctor() {
     println!("RustShell-OS Doctor — hardware, drivers, files and logs");
     println!("CPU: {}", cpu_model());
     println!("CPU threads: {}", cpu_threads());
+    check_cpu_driver();
+    println!("Loaded modules: {}", read("/proc/modules").map(|data| data.lines().count()).unwrap_or(0));
 
     let (pci_checked, pci_missing) = check_pci_drivers();
     let (usb_checked, usb_missing) = check_usb_drivers();
