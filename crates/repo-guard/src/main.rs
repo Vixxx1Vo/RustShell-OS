@@ -1,9 +1,9 @@
 use std::env;
 use std::ffi::CStr;
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::os::unix::process::CommandExt;
 
 const DEFAULT_REPOSITORIES: &str = "/etc/apk/repositories";
 const REPOSITORIES_ENV: &str = "RUSTSHELL_APK_REPOSITORIES";
@@ -159,7 +159,9 @@ fn print_usage() {
     eprintln!("  repo-guard apk <apk arguments...>");
     eprintln!("  repo-guard arch-bootstrap              (initialize Arch root, x86_64 only)");
     eprintln!("  repo-guard arch <command> [arguments...] (run inside Arch root, x86_64 only)");
-    eprintln!("  repo-guard pacman <pacman arguments...> (run Pacman inside Arch root, x86_64 only)");
+    eprintln!(
+        "  repo-guard pacman <pacman arguments...> (run Pacman inside Arch root, x86_64 only)"
+    );
     eprintln!();
     eprintln!("Set {REPOSITORIES_ENV} to use a non-default repositories file.");
     eprintln!("Set {ARCH_ROOT_ENV} to choose a different Arch root directory.");
@@ -471,6 +473,11 @@ fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
         ));
     }
     copy_resolver_config(&root)?;
+    fs::write(
+        root.join("etc/pacman.d/mirrorlist"),
+        "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch\n",
+    )
+    .map_err(|error| format!("cannot configure Arch package mirrors: {error}"))?;
     if !arch_root_is_valid(&root) {
         return Err(format!(
             "downloaded bootstrap did not contain the expected x86_64 Arch root layout at {}",
