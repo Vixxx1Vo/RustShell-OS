@@ -418,27 +418,33 @@ fn configure_arch_pacman(root: &Path) -> Result<(), String> {
     let contents = fs::read_to_string(&configuration)
         .map_err(|error| format!("cannot read Arch pacman.conf: {error}"))?;
     let cache_setting = "CacheDir = /tmp/rustshell-pacman-cache";
-    let updated = if contents.contains(cache_setting) {
-        contents
-    } else {
-        let mut lines = Vec::new();
-        let mut found_options = false;
-        for line in contents.lines() {
-            if line.trim() == "CheckSpace" {
-                lines.push("# CheckSpace disabled: pacman runs in a chroot whose / is not a mount point.".to_owned());
-                continue;
-            }
-            lines.push(line.to_owned());
-            if line.trim() == "[options]" {
+    let mut lines = Vec::new();
+    let mut found_options = false;
+    let mut found_cache = false;
+    for line in contents.lines() {
+        if line.trim() == "CheckSpace" {
+            lines.push(
+                "# CheckSpace disabled: pacman runs in a chroot whose / is not a mount point."
+                    .to_owned(),
+            );
+            continue;
+        }
+        lines.push(line.to_owned());
+        if line.trim() == cache_setting {
+            found_cache = true;
+        }
+        if line.trim() == "[options]" {
+            found_options = true;
+            if !found_cache {
                 lines.push(cache_setting.to_owned());
-                found_options = true;
+                found_cache = true;
             }
         }
-        if !found_options {
-            return Err("Arch pacman.conf has no [options] section".to_owned());
-        }
-        format!("{}\n", lines.join("\n"))
-    };
+    }
+    if !found_options {
+        return Err("Arch pacman.conf has no [options] section".to_owned());
+    }
+    let updated = format!("{}\\n", lines.join("\\n"));
     fs::write(&configuration, updated)
         .map_err(|error| format!("cannot configure Arch Pacman cache: {error}"))?;
     fs::create_dir_all("/tmp/rustshell-pacman-cache")
