@@ -2,7 +2,7 @@
 
 RustShell-Os is a console-first Linux distribution foundation. Project-owned system utilities and build orchestration are written in Rust. It uses an unmodified upstream Linux kernel downloaded from kernel.org, Alpine Linux userspace, and supports 32-bit x86 and x86_64.
 
- > **Status:** the repository contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, and a Rust-native initramfs/ISO builder. The image builder downloads and compiles vanilla upstream Linux from kernel.org. Kernel compilation and full ISO/QEMU boot validation still need to be run; do not treat the image pipeline as verified until those tests pass.
+**Status:** the repository contains the Rust PID 1, architecture-locked package frontend, temporary Cage launcher, and a Rust-native initramfs/ISO builder. The image builder downloads and compiles vanilla upstream Linux from kernel.org. Kernel compilation and full ISO/QEMU boot validation still need to be run; do not treat the image pipeline as verified until those tests pass.
 
 ## Design
 
@@ -10,7 +10,7 @@ RustShell-Os is a console-first Linux distribution foundation. Project-owned sys
 - Run `rustshell-init` as PID 1.
 - Launch a graphical app only on request: `run-gui <application> [arguments...]`.
 - Use Alpine `apk`, with runtime architecture detection and repository validation.
-- Keep OS code and build orchestration in Rust. No project shell scripts, C source, or Makefiles.
+- Keep project-owned userspace utilities and build orchestration in Rust. The upstream Linux kernel is consumed as-is, including its native C source and Kbuild Makefiles.
 - Build for `i686-unknown-linux-musl` and `x86_64-unknown-linux-musl`.
 
 ## Components
@@ -23,7 +23,7 @@ RustShell-Os is a console-first Linux distribution foundation. Project-owned sys
 - Listens for kernel device uevents over netlink.
 - Starts an available `/bin/nu`, `/bin/ash`, or `/bin/sh` login shell and reaps child processes.
 
-This is early userspace, not a Linux kernel. The image builder supplies a kernel separately.
+This is early userspace, not a kernel implementation. The image builder compiles a separate, unmodified upstream Linux kernel from kernel.org.
 
 ### `repo-guard` — architecture-locked apk frontend
 
