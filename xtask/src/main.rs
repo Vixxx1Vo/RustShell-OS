@@ -250,11 +250,42 @@ fn ensure_directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|e| format!("cannot create {}: {e}", path.display()))
 }
 
-const DEFAULT_KERNEL_VERSION: &str = "7.3.9";
+const KERNEL_RELEASES_URL: &str = "https://www.kernel.org/releases.json";
+
+fn latest_stable_kernel_version() -> Result<String, String> {
+    let metadata = Command::new("curl")
+        .args(["--fail", "--location", "--retry", "3", KERNEL_RELEASES_URL])
+        .output()
+        .map_err(|error| format!("cannot start curl to query kernel.org releases: {error}"))?;
+    if !metadata.status.success() {
+        return Err(format!("kernel.org release metadata request failed with {}", metadata.status));
+    }
+    let document = String::from_utf8(metadata.stdout)
+        .map_err(|error| format!("kernel.org returned non-UTF-8 release metadata: {error}"))?;
+    let stable = document.split_once("\\"latest_stable\\"")
+        .map(|(_, tail)| tail)
+        .ok_or_else(|| "kernel.org releases.json has no latest_stable entry".to_owned())?;
+    let version_field = stable.split_once("\\"version\\"")
+        .map(|(_, tail)| tail)
+        .ok_or_else(|| "kernel.org latest_stable entry has no version".to_owned())?;
+    let value = version_field.split_once(':')
+        .map(|(_, tail)| tail.trim_start())
+        .ok_or_else(|| "kernel.org latest_stable version is malformed".to_owned())?;
+    let version = value.strip_prefix('"')
+        .and_then(|tail| tail.split_once('"').map(|(version, _)| version))
+        .ok_or_else(|| "kernel.org latest_stable version is not a string".to_owned())?
+        .to_owned();
+    if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return Err(format!("kernel.org returned an invalid stable version: {version:?}"));
+    }
+    Ok(version)
+}
 
 fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
-    let version =
-        env::var("RUSTSHELL_KERNEL_VERSION").unwrap_or_else(|_| DEFAULT_KERNEL_VERSION.to_owned());
+    let version = match env::var("RUSTSHELL_KERNEL_VERSION") {
+        Ok(version) => version,
+        Err(_) => latest_stable_kernel_version()?,
+    };
     if version.is_empty()
         || !version
             .chars()
@@ -400,6 +431,14 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
         ));
     }
     let kernel = build_upstream_kernel(arch)?;
+    let kernel_version = env::var("RUSTSHELL_KERNEL_VERSION").unwrap_or_else(|_| String::new());
+    let kernel_version = if kernel_version.is_empty() {
+        let directory = kernel.parent().and_then(Path::file_name).and_then(OsStr::to_str)
+            .ok_or_else(|| "cannot determine kernel build directory".to_owned())?;
+        directory.strip_prefix("build-")
+            .and_then(|value| value.rsplit_once('-').map(|(version, _)| version))
+            .ok_or_else(|| "cannot determine built kernel version".to_owned())?.to_owned()
+    } else { kernel_version };
 
     run_cargo(
         &[
@@ -461,6 +500,9 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
     fs::write(rootfs.join("etc/apk/repositories"), repositories)
         .map_err(|e| format!("cannot write Alpine repositories: {e}"))?;
     fs::write(rootfs.join("etc/hostname"), "rustshell\n")
+    ensure_directory(&rootfs.join("etc/rustshell"))?;
+    fs::write(rootfs.join("etc/rustshell/kernel-version"), format!("{kernel_version}\\n"))
+        .map_err(|e| format!("cannot write kernel version metadata: {e}"))?;
         .map_err(|e| format!("cannot write hostname: {e}"))?;
 
     ensure_directory(&rootfs.join("run"))?;
