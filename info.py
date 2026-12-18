@@ -11,4 +11,4 @@ logging.basicConfig(
 
 while True:
     logging.info("Создатель Гей пидорас и любит мальчиков")
-    time.sleep(67)
+    time.sleep(60)
