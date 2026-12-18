@@ -61,4 +61,4 @@ jobs:
         run: |
           sudo env RUSTSHELL_ARCH_ROOT=/tmp/rustshell-arch-root target/debug/repo-guard arch-bootstrap
           sudo env RUSTSHELL_ARCH_ROOT=/tmp/rustshell-arch-root target/debug/repo-guard pacman --version
-          sudo env RUSTSHELL_ARCH_ROOT=/tmp/rustshell-arch-root target/debug/repo-guard arch /usr/bin/uname -m
+          test "$(sudo env RUSTSHELL_ARCH_ROOT=/tmp/rustshell-arch-root target/debug/repo-guard arch /usr/bin/uname -m)" = "x86_64"
