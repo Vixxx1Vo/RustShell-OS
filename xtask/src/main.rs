@@ -340,10 +340,13 @@ fn build_image(
 
     let grub_config = r#"set default=0
 set timeout=4
+serial --unit=0 --speed=115200
+terminal_input console serial
+terminal_output console serial
 
 menuentry "RustShell-Os" {
     echo "Booting RustShell-Os..."
-    linux /boot/vmlinuz console=ttyS0,115200n8 rdinit=/sbin/rustshell-init panic=5
+    linux /boot/vmlinuz console=tty0 console=ttyS0,115200n8 earlycon=uart,io,0x3f8,115200 rdinit=/sbin/rustshell-init panic=5
     initrd /boot/initramfs.cpio
 }
 "#;
