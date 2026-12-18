@@ -250,10 +250,145 @@ fn ensure_directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|e| format!("cannot create {}: {e}", path.display()))
 }
 
+
+const DEFAULT_KERNEL_VERSION: &str = "7.3.9";
+
+fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
+    let version = env::var("RUSTSHELL_KERNEL_VERSION")
+        .unwrap_or_else(|_| DEFAULT_KERNEL_VERSION.to_owned());
+    if version.is_empty()
+        || !version
+            .chars()
+            .all(|character| character.is_ascii_digit() || character == '.')
+    {
+        return Err("RUSTSHELL_KERNEL_VERSION must contain only digits and dots".to_owned());
+    }
+
+    let kernel_root = PathBuf::from("target").join("linux-kernel");
+    ensure_directory(&kernel_root)?;
+    let archive = kernel_root.join(format!("linux-{version}.tar.xz"));
+    let source = kernel_root.join(format!("linux-{version}"));
+    let build = kernel_root.join(format!("build-{version}-{}", arch.as_str()));
+    let major = version.split('.').next().unwrap_or("7");
+    let source_url = format!(
+        "https://cdn.kernel.org/pub/linux/kernel/v{major}.x/linux-{version}.tar.xz"
+    );
+
+    if !archive.is_file() {
+        let status = Command::new("curl")
+            .args(["--fail", "--location", "--retry", "3", "--output"])
+            .arg(&archive)
+            .arg(&source_url)
+            .status()
+            .map_err(|error| format!("cannot start curl to download upstream Linux: {error}"))?;
+        if !status.success() {
+            return Err(format!("kernel.org source download failed with {status}"));
+        }
+    }
+
+    if !source.is_dir() {
+        let status = Command::new("tar")
+            .arg("-xJf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&kernel_root)
+            .status()
+            .map_err(|error| format!("cannot start tar to extract Linux source: {error}"))?;
+        if !status.success() {
+            return Err(format!("upstream Linux source extraction failed with {status}"));
+        }
+    }
+
+    let arch_name = match arch {
+        ImageArch::X86 => "x86",
+        ImageArch::X86_64 => "x86_64",
+    };
+    let config_target = match arch {
+        ImageArch::X86 => "i386_defconfig",
+        ImageArch::X86_64 => "x86_64_defconfig",
+    };
+    ensure_directory(&build)?;
+    let make = |arguments: &[&OsStr], label: &str| -> Result<(), String> {
+        let status = Command::new("make")
+            .arg("-C")
+            .arg(&source)
+            .arg(format!("O={}", build.display()))
+            .arg(format!("ARCH={arch_name}"))
+            .args(arguments)
+            .status()
+            .map_err(|error| format!("cannot start make for {label}: {error}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{label} failed with {status}"))
+        }
+    };
+
+    if !build.join(".config").is_file() {
+        make(&[OsStr::new(config_target)], "upstream kernel defconfig")?;
+    }
+
+    let required_config = [
+        "CONFIG_BLK_DEV_INITRD=y",
+        "CONFIG_DEVTMPFS=y",
+        "CONFIG_DEVTMPFS_MOUNT=y",
+        "CONFIG_PROC_FS=y",
+        "CONFIG_SYSFS=y",
+        "CONFIG_TMPFS=y",
+        "CONFIG_UNIX=y",
+        "CONFIG_INET=y",
+        "CONFIG_PCI=y",
+        "CONFIG_USB_SUPPORT=y",
+        "CONFIG_VT=y",
+        "CONFIG_VT_CONSOLE=y",
+        "CONFIG_SERIAL_8250=y",
+        "CONFIG_SERIAL_8250_CONSOLE=y",
+        "CONFIG_MODULES=y",
+        "CONFIG_KMOD=y",
+    ];
+    let config_path = build.join(".config");
+    let mut config = fs::read_to_string(&config_path)
+        .map_err(|error| format!("cannot read kernel config: {error}"))?;
+    for setting in required_config {
+        let key = setting.split('=').next().unwrap_or_default();
+        let mut lines = config
+            .lines()
+            .filter(|line| {
+                !line.starts_with(&format!("{key}="))
+                    && !line.starts_with(&format!("# {key} is not set"))
+            })
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        lines.push(setting.to_owned());
+        config = format!("{}\\n", lines.join("\\n"));
+    }
+    fs::write(&config_path, config)
+        .map_err(|error| format!("cannot write required kernel options: {error}"))?;
+    make(&[OsStr::new("olddefconfig")], "upstream kernel olddefconfig")?;
+
+    let jobs = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(2)
+        .to_string();
+    make(
+        &[OsStr::new("-j"), OsStr::new(&jobs), OsStr::new("bzImage")],
+        "building vanilla upstream Linux bzImage",
+    )?;
+
+    let image = build.join("arch/x86/boot/bzImage");
+    if !image.is_file() {
+        return Err(format!(
+            "upstream kernel build completed without expected image: {}",
+            image.display()
+        ));
+    }
+    println!("Built upstream Linux {version} ({}) from kernel.org", arch.as_str());
+    Ok(image)
+}
+
 fn build_image(
     arch: ImageArch,
     alpine_archive: &Path,
-    kernel: &Path,
     output_iso: &Path,
 ) -> Result<(), String> {
     if !alpine_archive.is_file() {
@@ -262,9 +397,7 @@ fn build_image(
             alpine_archive.display()
         ));
     }
-    if !kernel.is_file() {
-        return Err(format!("Linux kernel not found: {}", kernel.display()));
-    }
+    let kernel = build_upstream_kernel(arch)?;
 
     run_cargo(
         &[
@@ -334,7 +467,7 @@ fn build_image(
     ensure_directory(&rootfs.join("sys"))?;
 
     ensure_directory(&iso_root.join("boot/grub"))?;
-    fs::copy(kernel, iso_root.join("boot/vmlinuz"))
+    fs::copy(&kernel, iso_root.join("boot/vmlinuz"))
         .map_err(|e| format!("cannot copy kernel into ISO tree: {e}"))?;
     write_initramfs(&rootfs, &iso_root.join("boot/initramfs.cpio"))?;
 
@@ -479,13 +612,15 @@ fn print_help() {
     println!("  cargo xtask test");
     println!("  cargo xtask fmt");
     println!(
-        "  cargo xtask image <x86|x86_64> <alpine-minirootfs.tar.gz> <linux-kernel> [output.iso]"
+        "  cargo xtask image <x86|x86_64> <alpine-minirootfs.tar.gz> [output.iso]"
     );
     println!("  cargo xtask qemu <x86|x86_64> <image.iso>");
     println!("  cargo xtask smoke <x86|x86_64> <image.iso>");
     println!();
-    println!("Image prerequisites: tar, grub-mkrescue, xorriso, a matching Linux kernel,");
+    println!("Image prerequisites: curl, tar, make, a C toolchain, grub-mkrescue, xorriso,");
     println!("and an Alpine minirootfs archive for the selected architecture.");
+    println!("The kernel is downloaded from kernel.org and built from unpatched upstream source.");
+    println!("Set RUSTSHELL_KERNEL_VERSION to pin another upstream release (default 7.3.9).");
     println!("Set RUSTSHELL_ALPINE_BRANCH to override the default Alpine branch (v3.25).");
     println!("Set RUSTSHELL_CARGO to use a cross-compilation frontend such as cross.");
     println!("No shell scripts or Makefiles are used by the build system.");
@@ -521,20 +656,16 @@ fn execute() -> Result<(), String> {
             let archive = args
                 .next()
                 .ok_or_else(|| "missing Alpine minirootfs archive".to_owned())?;
-            let kernel = args
-                .next()
-                .ok_or_else(|| "missing Linux kernel path".to_owned())?;
             let output = args.next();
             if args.next().is_some() {
                 return Err("too many arguments for image command".to_owned());
             }
             let arch = ImageArch::parse(&arch)?;
             let archive = PathBuf::from(archive);
-            let kernel = PathBuf::from(kernel);
             let output = output.map(PathBuf::from).unwrap_or_else(|| {
                 PathBuf::from("target").join(format!("rustshell-{}.iso", arch.as_str()))
             });
-            build_image(arch, &archive, &kernel, &output)
+            build_image(arch, &archive, &output)
         }
         "qemu" => {
             let arch = args
