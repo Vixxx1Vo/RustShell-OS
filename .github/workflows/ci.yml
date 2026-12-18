@@ -93,6 +93,12 @@ jobs:
         run: cargo xtask image x86_64 /tmp/alpine-minirootfs.tar.gz
       - name: Boot the ISO in QEMU
         run: cargo xtask smoke x86_64 target/rustshell-x86_64.iso
+      - name: Generate ISO SHA-256 checksum
+        if: always()
+        run: |
+          if [ -f target/rustshell-x86_64.iso ]; then
+            sha256sum target/rustshell-x86_64.iso > target/rustshell-x86_64.iso.sha256
+          fi
       - name: Upload bootable ISO and serial diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -100,6 +106,7 @@ jobs:
           name: RustShell-OS-x86_64-ISO
           path: |
             target/rustshell-x86_64.iso
+            target/rustshell-x86_64.iso.sha256
             target/rustshell-x86_64-serial.log
           if-no-files-found: warn
           compression-level: 0
