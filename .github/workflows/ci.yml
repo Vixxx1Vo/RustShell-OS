@@ -67,7 +67,7 @@ jobs:
 
   vendor-kernel-source:
     name: Import full Linux source into repository
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('kernel/linux/Makefile') == ''
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
