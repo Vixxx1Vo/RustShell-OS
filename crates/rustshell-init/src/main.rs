@@ -1,3 +1,5 @@
+mod memory;
+
 use std::ffi::CString;
 use std::io;
 use std::path::Path;
@@ -41,6 +43,7 @@ fn prepare_system() -> io::Result<()> {
     for (target, filesystem, data) in [
         ("/proc", "proc", None),
         ("/sys", "sysfs", None),
+        ("/sys/fs/cgroup", "cgroup2", None),
         ("/dev", "devtmpfs", None),
         ("/dev/pts", "devpts", Some("mode=0620,ptmxmode=0666")),
         ("/dev/shm", "tmpfs", Some("mode=1777")),
@@ -288,6 +291,10 @@ fn main() {
         loop {
             thread::sleep(Duration::from_secs(3600));
         }
+    }
+
+    if let Err(error) = memory::initialize_cgroups() {
+        eprintln!("rustshell-init: memory manager unavailable: {error}");
     }
 
     initialize_hardware();
