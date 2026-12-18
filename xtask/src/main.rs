@@ -450,7 +450,13 @@ fn vendor_kernel_source() -> Result<(), String> {
 }
 
 fn check_rust_kernel_toolchain() -> Result<(), String> {
-    for (program, argument) in [("rustc", "--version"), ("bindgen", "--version"), ("clang", "--version"), ("llvm-config", "--version")] {
+    for (program, argument) in [
+        ("rustc", "--version"),
+        ("cargo", "--version"),
+        ("bindgen", "--version"),
+        ("clang", "--version"),
+        ("llvm-config", "--version"),
+    ] {
         let output = Command::new(program)
             .arg(argument)
             .output()
@@ -460,6 +466,44 @@ fn check_rust_kernel_toolchain() -> Result<(), String> {
         }
         let version = String::from_utf8_lossy(&output.stdout);
         println!("Rust-for-Linux toolchain: {program}: {}", version.lines().next().unwrap_or("version unavailable"));
+    }
+
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .map_err(|error| format!("cannot query rustc sysroot: {error}"))?;
+    if !sysroot.status.success() {
+        return Err("rustc --print sysroot failed".to_owned());
+    }
+    let sysroot = PathBuf::from(String::from_utf8_lossy(&sysroot.stdout).trim());
+    let rust_src = sysroot.join("lib/rustlib/src/rust/library/core/Cargo.toml");
+    if !rust_src.is_file() {
+        return Err(format!(
+            "Rust source component is missing at {}; install it with 'rustup component add rust-src'",
+            rust_src.display()
+        ));
+    }
+    println!("Rust-for-Linux toolchain: rust-src component found.");
+    Ok(())
+}
+
+fn check_rust_toolchain() -> Result<(), String> {
+    check_rust_kernel_toolchain()?;
+    for target in [X64_TARGET, X86_TARGET] {
+        let output = Command::new("rustup")
+            .args(["target", "list", "--installed"])
+            .output()
+            .map_err(|error| format!("cannot query rustup targets: {error}"))?;
+        if !output.status.success() {
+            return Err("rustup target list --installed failed".to_owned());
+        }
+        let installed = String::from_utf8_lossy(&output.stdout);
+        if !installed.lines().any(|line| line.trim() == target) {
+            return Err(format!(
+                "Rust target {target} is missing; install it with 'rustup target add {target}'"
+            ));
+        }
+        println!("Rust userspace target installed: {target}");
     }
     Ok(())
 }
@@ -941,6 +985,7 @@ fn print_help() {
     println!("  cargo xtask check");
     println!("  cargo xtask test");
     println!("  cargo xtask fmt");
+    println!("  cargo xtask rust-check");
     println!("  cargo xtask vendor-kernel");
     println!("  cargo xtask image <x86|x86_64> <alpine-minirootfs.tar.gz> [output.iso]");
     println!("  cargo xtask qemu <x86|x86_64> <image.iso>");
@@ -978,6 +1023,12 @@ fn execute() -> Result<(), String> {
                 return Err("cargo xtask fmt accepts no extra arguments".to_owned());
             }
             run_cargo(&["fmt", "--all", "--", "--check"], "format check")
+        }
+        "rust-check" => {
+            if args.next().is_some() {
+                return Err("rust-check accepts no extra arguments".to_owned());
+            }
+            check_rust_toolchain()
         }
         "vendor-kernel" => {
             if args.next().is_some() {
