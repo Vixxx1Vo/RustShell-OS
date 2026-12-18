@@ -8,43 +8,37 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const X86_TARGET: &str = "i686-unknown-linux-musl";
 const X64_TARGET: &str = "x86_64-unknown-linux-musl";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ImageArch {
-    X86,
     X86_64,
 }
 
 impl ImageArch {
     fn parse(value: &str) -> Result<Self, String> {
         match value {
-            "x86" | "i686" => Ok(Self::X86),
             "x86_64" | "amd64" => Ok(Self::X86_64),
             _ => Err(format!(
-                "unsupported image architecture {value:?}; use x86 or x86_64"
+                "unsupported image architecture {value:?}; RustShell-OS supports x86_64 only"
             )),
         }
     }
 
     fn target(self) -> &'static str {
         match self {
-            Self::X86 => X86_TARGET,
             Self::X86_64 => X64_TARGET,
         }
     }
 
     fn qemu(self) -> &'static str {
         match self {
-            Self::X86 => "qemu-system-i386",
             Self::X86_64 => "qemu-system-x86_64",
         }
     }
 
     fn as_str(self) -> &'static str {
         match self {
-            Self::X86 => "x86",
             Self::X86_64 => "x86_64",
         }
     }
@@ -502,7 +496,7 @@ fn check_rust_toolchain() -> Result<(), String> {
         return Err("rustup target list --installed failed".to_owned());
     }
     let installed = String::from_utf8_lossy(&output.stdout);
-    for target in [X64_TARGET, X86_TARGET] {
+    for target in [X64_TARGET] {
         if !installed.lines().any(|line| line.trim() == target) {
             return Err(format!(
                 "Rust target {target} is missing; install it with 'rustup target add {target}'"
@@ -529,14 +523,8 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     let kernel_root = PathBuf::from("target/linux-kernel");
     ensure_directory(&kernel_root)?;
     let build = kernel_root.join(format!("build-{version}-{}", arch.as_str()));
-    let arch_name = match arch {
-        ImageArch::X86 => "x86",
-        ImageArch::X86_64 => "x86_64",
-    };
-    let config_target = match arch {
-        ImageArch::X86 => "i386_defconfig",
-        ImageArch::X86_64 => "x86_64_defconfig",
-    };
+    let arch_name = "x86_64";
+    let config_target = "x86_64_defconfig";
     ensure_directory(&build)?;
     let build = build
         .canonicalize()
@@ -633,14 +621,12 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
         "CONFIG_ACPI_APEI=y",
         "CONFIG_ACPI_APEI_GHES=y",
     ];
-    if arch == ImageArch::X86_64 {
-        check_rust_kernel_toolchain()?;
-        required.extend([
-            "CONFIG_RUST=y",
-            "CONFIG_SAMPLES=y",
-            "CONFIG_SAMPLE_RUST_MINIMAL=m",
-        ]);
-    }
+    check_rust_kernel_toolchain()?;
+    required.extend([
+        "CONFIG_RUST=y",
+        "CONFIG_SAMPLES=y",
+        "CONFIG_SAMPLE_RUST_MINIMAL=m",
+    ]);
     let config_path = build.join(".config");
     let mut config =
         fs::read_to_string(&config_path).map_err(|e| format!("cannot read kernel config: {e}"))?;
@@ -659,7 +645,7 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     }
     fs::write(&config_path, config).map_err(|e| format!("cannot write kernel config: {e}"))?;
     make(&[OsStr::new("olddefconfig")], "kernel olddefconfig")?;
-    if arch == ImageArch::X86_64 {
+    {
         make(&[OsStr::new("rustavailable")], "checking Rust-for-Linux toolchain compatibility")?;
         let resolved = fs::read_to_string(&config_path)
             .map_err(|error| format!("cannot re-read resolved kernel config: {error}"))?;
@@ -684,7 +670,7 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     if !image.is_file() {
         return Err(format!("kernel build produced no {}", image.display()));
     }
-    if arch == ImageArch::X86_64 && !build.join("samples/rust/rust_minimal.ko").is_file() {
+    if !build.join("samples/rust/rust_minimal.ko").is_file() {
         return Err("CONFIG_RUST is enabled but the Rust minimal kernel sample module was not built; refusing to ship a kernel without a verified Rust module".to_owned());
     }
     println!(
@@ -758,10 +744,7 @@ fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Res
     let rootfs_absolute = rootfs
         .canonicalize()
         .map_err(|error| format!("cannot resolve rootfs path: {error}"))?;
-    let kernel_arch = match arch {
-        ImageArch::X86 => "x86",
-        ImageArch::X86_64 => "x86_64",
-    };
+    let kernel_arch = "x86_64";
     let module_status = Command::new("make")
         .arg("-C")
         .arg(&kernel_source)
@@ -992,9 +975,9 @@ fn print_help() {
     println!("  cargo xtask fmt");
     println!("  cargo xtask rust-check");
     println!("  cargo xtask vendor-kernel");
-    println!("  cargo xtask image <x86|x86_64> <alpine-minirootfs.tar.gz> [output.iso]");
-    println!("  cargo xtask qemu <x86|x86_64> <image.iso>");
-    println!("  cargo xtask smoke <x86|x86_64> <image.iso>");
+    println!("  cargo xtask image x86_64 <alpine-minirootfs.tar.gz> [output.iso]");
+    println!("  cargo xtask qemu x86_64 <image.iso>");
+    println!("  cargo xtask smoke x86_64 <image.iso>");
     println!();
     println!("Image prerequisites: curl, tar, make, a C toolchain, grub-mkrescue, xorriso,");
     println!("and an Alpine minirootfs archive for the selected architecture.");
@@ -1003,6 +986,7 @@ fn print_help() {
     println!("RUSTSHELL_KERNEL_VERSION optionally asserts the local source version.");
     println!("Set RUSTSHELL_ALPINE_BRANCH to override the default Alpine branch (v3.25).");
     println!("Set RUSTSHELL_CARGO to use a cross-compilation frontend such as cross.");
+    println!("RustShell-OS targets x86_64 only; 32-bit x86/i686 is unsupported.");
     println!("No shell scripts or Makefiles are used by the build system.");
 }
 
