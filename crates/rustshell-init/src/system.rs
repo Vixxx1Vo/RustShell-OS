@@ -68,6 +68,24 @@ fn driver_for(path:&Path)->String {
     fs::read_link(path.join("driver")).ok().and_then(|p|p.file_name().map(|n|n.to_string_lossy().into_owned()))
         .unwrap_or_else(||"unbound".into())
 }
+fn memory_pressure() -> String {
+    let Some(data) = read("/proc/pressure/memory") else {
+        return "PSI unavailable".into();
+    };
+    let mut some = None;
+    let mut full = None;
+    for line in data.lines() {
+        let avg = line.split_whitespace().find_map(|field| field.strip_prefix("avg10="))
+            .and_then(|v| v.parse::<f64>().ok());
+        if line.starts_with("some ") { some = avg; }
+        if line.starts_with("full ") { full = avg; }
+    }
+    match (some, full) {
+        (Some(s), Some(f)) => format!("PSI some={s:.2}% full={f:.2}%"),
+        (Some(s), None) => format!("PSI some={s:.2}% full=n/a"),
+        _ => "PSI data unavailable".into(),
+    }
+}
 fn print_memory() {
     let m=meminfo();
     let total=mem_value(&m,"MemTotal"); let avail=mem_value(&m,"MemAvailable");
@@ -81,6 +99,7 @@ fn print_memory() {
     if total>0 {
         let pressure=(total.saturating_sub(avail) as f64/total as f64)*100.0;
         println!("Pressure:  {:.1}% used (kernel MemAvailable estimate)",pressure);
+        println!("Pressure:  {}",memory_pressure());
     }
     if let Some(sw)=read("/proc/sys/vm/swappiness") { println!("Swappiness: {sw}"); }
     if exists("/sys/block/zram0") { println!("zRAM:      present"); } else { println!("zRAM:      not detected"); }
