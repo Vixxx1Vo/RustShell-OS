@@ -845,9 +845,19 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
             let _ = child.kill();
             let _ = child.wait();
             if !serial.contains("cgroup-v2 memory policy active") {
+                let excerpt = serial
+                    .lines()
+                    .rev()
+                    .take(80)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 return Err(format!(
-                    "PID 1 booted, but the cgroup-v2 memory manager did not report active; serial log: {}",
-                    log.display()
+                    "PID 1 booted, but the cgroup-v2 memory manager did not report active; serial log: {}\n--- serial output ---\n{}",
+                    log.display(),
+                    excerpt
                 ));
             }
             println!("QEMU boot smoke test passed; PID 1 and cgroup-v2 memory manager are active.");
@@ -873,8 +883,13 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
             .into_iter()
             .rev()
             .collect();
+        let reason = if output.contains("RustShell-Os") {
+            "PID 1 booted, but the cgroup-v2 memory manager did not report active"
+        } else {
+            "QEMU did not reach the RustShell PID 1 banner within 45 seconds"
+        };
         Err(format!(
-            "QEMU did not reach the RustShell PID 1 banner within 45 seconds; serial log: {}\n--- serial output ---\n{}",
+            "{reason}; serial log: {}\n--- serial output ---\n{}",
             log.display(),
             excerpt
         ))
