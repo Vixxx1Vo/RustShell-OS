@@ -40,6 +40,8 @@ jobs:
         uses: actions/checkout@v4
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+      - name: Build workspace binaries
+        run: cargo build --workspace
       - name: Run workspace tests
         run: cargo test --workspace
       - name: Check formatting
