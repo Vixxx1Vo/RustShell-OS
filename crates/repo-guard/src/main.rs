@@ -162,6 +162,7 @@ fn print_usage() {
     eprintln!("  repo-guard pacman <pacman arguments...> (run Pacman inside Arch root, x86_64 only)");
     eprintln!();
     eprintln!("Set {REPOSITORIES_ENV} to use a non-default repositories file.");
+    eprintln!("Set {ARCH_ROOT_ENV} to choose a different Arch root directory.");
 }
 
 fn run_apk(arguments: &[std::ffi::OsString], arch: AlpineArch, repositories: &Path) -> ExitCode {
@@ -228,6 +229,12 @@ fn arch_root_path() -> Result<PathBuf, String> {
     let root = canonical_parent.join(name);
     if root == Path::new("/") {
         return Err("refusing to use / as the Arch root".to_owned());
+    }
+    if fs::symlink_metadata(&root)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err("Arch root path must not be a symbolic link".to_owned());
     }
     Ok(root)
 }
@@ -318,6 +325,15 @@ fn run_arch_command(
         return Err("Arch command must be an absolute path or a command name".to_owned());
     };
 
+    if let Some(host_authority) = env::var_os("XAUTHORITY").map(PathBuf::from) {
+        if host_authority.is_file() {
+            let guest_authority = root.join("root/.Xauthority");
+            fs::create_dir_all(root.join("root"))
+                .map_err(|error| format!("cannot create Arch root home: {error}"))?;
+            fs::copy(&host_authority, &guest_authority)
+                .map_err(|error| format!("cannot copy X11 authorization data: {error}"))?;
+        }
+    }
     let _mounts = BindMounts::attach(root)?;
     let root_c = std::ffi::CString::new(root.as_os_str().as_encoded_bytes())
         .map_err(|error| error.to_string())?;
@@ -339,7 +355,9 @@ fn run_arch_command(
         "PULSE_SERVER",
         "XAUTHORITY",
     ] {
-        if let Some(value) = env::var_os(key) {
+        if key == "XAUTHORITY" && root.join("root/.Xauthority").is_file() {
+            command.env(key, "/root/.Xauthority");
+        } else if let Some(value) = env::var_os(key) {
             command.env(key, value);
         }
     }
@@ -425,7 +443,7 @@ fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
         .take()
         .ok_or_else(|| "zstd did not provide an output stream".to_owned())?;
     let extraction = Command::new("tar")
-        .args(["-x", "-f", "-", "--strip-components=1", "-C"])
+        .args(["-x", "--numeric-owner", "-f", "-", "--strip-components=1", "-C"])
         .arg(&root)
         .stdin(decoder_stdout)
         .status()
