@@ -415,7 +415,9 @@ fn install_x86_64_pacman(rootfs: &Path) -> Result<(), String> {
         println!("Installed Alpine's x86_64 pacman package into the image.");
         Ok(())
     } else {
-        Err(format!("installing x86_64 pacman with apk failed: {status}"))
+        Err(format!(
+            "installing x86_64 pacman with apk failed: {status}"
+        ))
     }
 }
 
