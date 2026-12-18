@@ -2,7 +2,8 @@ use std::env;
 use std::ffi::CStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
+use std::os::unix::process::CommandExt;
 
 const DEFAULT_REPOSITORIES: &str = "/etc/apk/repositories";
 const REPOSITORIES_ENV: &str = "RUSTSHELL_APK_REPOSITORIES";
@@ -156,7 +157,9 @@ fn print_usage() {
     eprintln!("  repo-guard detect");
     eprintln!("  repo-guard check [repositories-file]");
     eprintln!("  repo-guard apk <apk arguments...>");
-    eprintln!("  repo-guard pacman <pacman arguments...>  (x86_64 only)");
+    eprintln!("  repo-guard arch-bootstrap              (initialize Arch root, x86_64 only)");
+    eprintln!("  repo-guard arch <command> [arguments...] (run inside Arch root, x86_64 only)");
+    eprintln!("  repo-guard pacman <pacman arguments...> (run Pacman inside Arch root, x86_64 only)");
     eprintln!();
     eprintln!("Set {REPOSITORIES_ENV} to use a non-default repositories file.");
 }
@@ -200,19 +203,282 @@ fn pacman_supported(arch: AlpineArch) -> bool {
     arch == AlpineArch::X86_64
 }
 
-fn run_pacman(arguments: &[std::ffi::OsString], arch: AlpineArch) -> ExitCode {
-    if !pacman_supported(arch) {
-        eprintln!("repo-guard: pacman is supported only on x86_64; use apk on x86");
+const ARCH_ROOT_ENV: &str = "RUSTSHELL_ARCH_ROOT";
+const DEFAULT_ARCH_ROOT: &str = "/var/lib/rustshell/arch";
+const ARCH_BOOTSTRAP_URL: &str =
+    "https://geo.mirror.pkgbuild.com/iso/latest/archlinux-bootstrap-x86_64.tar.zst";
+
+fn arch_root_path() -> Result<PathBuf, String> {
+    let configured = env::var_os(ARCH_ROOT_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_ARCH_ROOT));
+    if !configured.is_absolute() || configured == Path::new("/") {
+        return Err("Arch root must be an absolute path other than /".to_owned());
+    }
+    let parent = configured
+        .parent()
+        .ok_or_else(|| "Arch root has no parent directory".to_owned())?;
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("cannot create Arch root parent {}: {error}", parent.display()))?;
+    let canonical_parent = fs::canonicalize(parent)
+        .map_err(|error| format!("cannot resolve Arch root parent: {error}"))?;
+    let name = configured
+        .file_name()
+        .ok_or_else(|| "Arch root must name a directory".to_owned())?;
+    let root = canonical_parent.join(name);
+    if root == Path::new("/") {
+        return Err("refusing to use / as the Arch root".to_owned());
+    }
+    Ok(root)
+}
+
+fn arch_root_is_valid(root: &Path) -> bool {
+    root.join("etc/arch-release").is_file()
+        && root.join("usr/bin/pacman").is_file()
+        && root.join("usr/lib/ld-linux-x86-64.so.2").exists()
+}
+
+fn ensure_architecture(arch: AlpineArch) -> Result<(), String> {
+    if pacman_supported(arch) {
+        Ok(())
+    } else {
+        Err("Arch compatibility is available only on x86_64; use apk on x86".to_owned())
+    }
+}
+
+struct BindMounts {
+    targets: Vec<PathBuf>,
+}
+
+impl BindMounts {
+    fn attach(root: &Path) -> Result<Self, String> {
+        let mut mounts = Self { targets: Vec::new() };
+        for name in ["dev", "proc", "sys"] {
+            let source = Path::new("/").join(name);
+            let target = root.join(name);
+            fs::create_dir_all(&target)
+                .map_err(|error| format!("cannot create {}: {error}", target.display()))?;
+            let source_c = std::ffi::CString::new(source.as_os_str().as_encoded_bytes())
+                .map_err(|error| error.to_string())?;
+            let target_c = std::ffi::CString::new(target.as_os_str().as_encoded_bytes())
+                .map_err(|error| error.to_string())?;
+            let result = unsafe {
+                libc::mount(
+                    source_c.as_ptr(),
+                    target_c.as_ptr(),
+                    std::ptr::null(),
+                    libc::MS_BIND | libc::MS_REC,
+                    std::ptr::null(),
+                )
+            };
+            if result != 0 {
+                return Err(format!(
+                    "cannot bind-mount {} into Arch root: {}",
+                    source.display(),
+                    std::io::Error::last_os_error()
+                ));
+            }
+            mounts.targets.push(target);
+        }
+        Ok(mounts)
+    }
+}
+
+impl Drop for BindMounts {
+    fn drop(&mut self) {
+        for target in self.targets.iter().rev() {
+            if let Ok(target_c) = std::ffi::CString::new(target.as_os_str().as_encoded_bytes()) {
+                unsafe {
+                    libc::umount2(target_c.as_ptr(), libc::MNT_DETACH);
+                }
+            }
+        }
+    }
+}
+
+fn run_arch_command(
+    root: &Path,
+    program: &str,
+    arguments: &[std::ffi::OsString],
+) -> Result<ExitCode, String> {
+    if !arch_root_is_valid(root) {
+        return Err(format!(
+            "Arch root is not initialized at {}; run repo-guard arch-bootstrap first",
+            root.display()
+        ));
+    }
+    if program.is_empty() || program.starts_with('-') {
+        return Err("invalid Arch command".to_owned());
+    }
+    let executable = if program.starts_with('/') {
+        program.to_owned()
+    } else if !program.contains('/') {
+        format!("/usr/bin/{program}")
+    } else {
+        return Err("Arch command must be an absolute path or a command name".to_owned());
+    };
+
+    let _mounts = BindMounts::attach(root)?;
+    let root_c = std::ffi::CString::new(root.as_os_str().as_encoded_bytes())
+        .map_err(|error| error.to_string())?;
+    let mut command = Command::new(&executable);
+    command
+        .args(arguments)
+        .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin")
+        .env("HOME", "/root")
+        .env("LANG", "C.UTF-8")
+        .current_dir("/");
+    unsafe {
+        command.pre_exec(move || {
+            if libc::chroot(root_c.as_ptr()) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::chdir(c"/".as_ptr()) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let status = command
+        .status()
+        .map_err(|error| format!("cannot execute {executable} inside Arch root: {error}"))?;
+    Ok(ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8))
+}
+
+fn copy_resolver_config(root: &Path) -> Result<(), String> {
+    let source = Path::new("/etc/resolv.conf");
+    if !source.is_file() {
+        return Ok(());
+    }
+    let destination = root.join("etc/resolv.conf");
+    if let Ok(metadata) = fs::symlink_metadata(&destination) {
+        if metadata.file_type().is_symlink() {
+            fs::remove_file(&destination).map_err(|error| error.to_string())?;
+        }
+    }
+    fs::copy(source, &destination).map_err(|error| {
+        format!("cannot copy host DNS configuration into Arch root: {error}")
+    })?;
+    Ok(())
+}
+
+fn bootstrap_arch(arch: AlpineArch) -> Result<(), String> {
+    ensure_architecture(arch)?;
+    let root = arch_root_path()?;
+    if arch_root_is_valid(&root) {
+        println!("Arch root is already initialized at {}.", root.display());
+        return Ok(());
+    }
+    if root.exists()
+        && fs::read_dir(&root)
+            .map_err(|error| format!("cannot inspect {}: {error}", root.display()))?
+            .next()
+            .is_some()
+    {
+        return Err(format!(
+            "refusing to overwrite non-empty directory {}; move it aside or set {}",
+            root.display(),
+            ARCH_ROOT_ENV
+        ));
+    }
+    fs::create_dir_all(&root)
+        .map_err(|error| format!("cannot create Arch root {}: {error}", root.display()))?;
+
+    let archive = env::temp_dir().join(format!(
+        "rustshell-arch-bootstrap-{}.tar.zst",
+        std::process::id()
+    ));
+    let download = Command::new("curl")
+        .args(["--fail", "--location", "--retry", "3", "--output"])
+        .arg(&archive)
+        .arg(ARCH_BOOTSTRAP_URL)
+        .status()
+        .map_err(|error| format!("cannot start curl; install curl with apk first: {error}"))?;
+    if !download.success() {
+        return Err(format!("Arch bootstrap download failed with {download}"));
+    }
+
+    let mut decoder = Command::new("zstd")
+        .args(["-d", "-c"])
+        .arg(&archive)
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot start zstd; install zstd with apk first: {error}"))?;
+    let decoder_stdout = decoder
+        .stdout
+        .take()
+        .ok_or_else(|| "zstd did not provide an output stream".to_owned())?;
+    let extraction = Command::new("tar")
+        .args(["-x", "-f", "-", "--strip-components=1", "-C"])
+        .arg(&root)
+        .stdin(decoder_stdout)
+        .status()
+        .map_err(|error| format!("cannot start tar to extract Arch bootstrap: {error}"))?;
+    let decoding = decoder
+        .wait()
+        .map_err(|error| format!("cannot wait for zstd: {error}"))?;
+    let _ = fs::remove_file(&archive);
+    if !decoding.success() || !extraction.success() {
+        return Err(format!(
+            "Arch bootstrap extraction failed (zstd: {decoding}, tar: {extraction})"
+        ));
+    }
+    copy_resolver_config(&root)?;
+    if !arch_root_is_valid(&root) {
+        return Err(format!(
+            "downloaded bootstrap did not contain the expected x86_64 Arch root layout at {}",
+            root.display()
+        ));
+    }
+
+    for (program, args) in [
+        ("pacman-key", vec!["--init"]),
+        ("pacman-key", vec!["--populate", "archlinux"]),
+        ("pacman", vec!["-Sy", "--noconfirm", "archlinux-keyring"]),
+    ] {
+        let arguments = args.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let result = run_arch_command(&root, program, &arguments)?;
+        if result != ExitCode::SUCCESS {
+            return Err(format!("{program} {:?} failed with {result}", args));
+        }
+    }
+    println!(
+        "Initialized x86_64 Arch root at {}. Run repo-guard pacman -Syu to update it.",
+        root.display()
+    );
+    Ok(())
+}
+
+fn run_arch(arguments: &[std::ffi::OsString], arch: AlpineArch, force_pacman: bool) -> ExitCode {
+    if let Err(error) = ensure_architecture(arch) {
+        eprintln!("repo-guard: {error}");
         return ExitCode::from(2);
     }
     if arguments.is_empty() {
         print_usage();
         return ExitCode::from(2);
     }
-    match Command::new("pacman").args(arguments).status() {
-        Ok(status) => ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8),
+    let root = match arch_root_path() {
+        Ok(root) => root,
         Err(error) => {
-            eprintln!("repo-guard: cannot execute pacman: {error}");
+            eprintln!("repo-guard: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if force_pacman {
+        return match run_arch_command(&root, "pacman", arguments) {
+            Ok(status) => status,
+            Err(error) => {
+                eprintln!("repo-guard: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let program = arguments[0].to_string_lossy();
+    match run_arch_command(&root, &program, &arguments[1..]) {
+        Ok(status) => status,
+        Err(error) => {
+            eprintln!("repo-guard: {error}");
             ExitCode::FAILURE
         }
     }
@@ -262,9 +528,26 @@ fn main() -> ExitCode {
                 }
             }
         }
+        "arch-bootstrap" => {
+            if arguments.next().is_some() {
+                eprintln!("repo-guard: arch-bootstrap takes no arguments");
+                return ExitCode::from(2);
+            }
+            match bootstrap_arch(arch) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("repo-guard: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "arch" => {
+            let arch_arguments: Vec<_> = arguments.collect();
+            run_arch(&arch_arguments, arch, false)
+        }
         "pacman" => {
             let pacman_arguments: Vec<_> = arguments.collect();
-            run_pacman(&pacman_arguments, arch)
+            run_arch(&pacman_arguments, arch, true)
         }
         "apk" => {
             let path = repositories_file();
@@ -305,6 +588,12 @@ mod tests {
     fn pacman_is_enabled_only_for_x86_64() {
         assert!(!pacman_supported(AlpineArch::X86));
         assert!(pacman_supported(AlpineArch::X86_64));
+    }
+
+    #[test]
+    fn arch_root_requires_release_pacman_and_glibc_loader() {
+        let root = std::env::temp_dir().join("rustshell-arch-root-validation-test");
+        assert!(!arch_root_is_valid(&root));
     }
 
     #[test]
