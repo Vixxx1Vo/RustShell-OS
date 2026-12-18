@@ -17,11 +17,18 @@ fn mount_fs(target: &str, filesystem: &str, data: Option<&str>) -> io::Result<()
         .transpose()
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid mount data"))?;
 
+    let flags = match filesystem {
+        "devtmpfs" => MountFlags::NOSUID,
+        "devpts" => MountFlags::NOSUID | MountFlags::NOEXEC,
+        "tmpfs" => MountFlags::NOSUID | MountFlags::NODEV,
+        _ => MountFlags::empty(),
+    };
+
     match mount(
         "none",
         Path::new(target),
         filesystem,
-        MountFlags::empty(),
+        flags,
         data.as_deref(),
     ) {
         Ok(()) => Ok(()),
@@ -36,8 +43,8 @@ fn prepare_system() -> io::Result<()> {
         ("/sys", "sysfs", None),
         ("/dev", "devtmpfs", None),
         ("/dev/pts", "devpts", Some("mode=0620,ptmxmode=0666")),
-        ("/dev/shm", "tmpfs", Some("mode=1777,nosuid,nodev")),
-        ("/run", "tmpfs", Some("mode=0755,nosuid,nodev")),
+        ("/dev/shm", "tmpfs", Some("mode=1777")),
+        ("/run", "tmpfs", Some("mode=0755")),
         ("/tmp", "tmpfs", Some("mode=1777,nosuid,nodev")),
     ] {
         if let Err(error) = mount_fs(target, filesystem, data) {
