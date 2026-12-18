@@ -452,8 +452,14 @@ fn run_qemu_smoke(arch: ImageArch, iso: &Path) -> Result<(), String> {
         println!("QEMU boot smoke test passed; PID 1 banner detected.");
         Ok(())
     } else {
-        let excerpt: String = output.chars().rev().take(6000).collect::<Vec<_>>()
-            .into_iter().rev().collect();
+        let excerpt: String = output
+            .chars()
+            .rev()
+            .take(6000)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         Err(format!(
             "QEMU did not reach the RustShell PID 1 banner within 45 seconds; serial log: {}\n--- serial output ---\n{}",
             log.display(),
