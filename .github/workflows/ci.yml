@@ -117,7 +117,7 @@ jobs:
       - name: Replace Git submodule with ordinary source directory
         if: steps.kernel-source.outputs.vendored == 'false'
         run: |
-          git rm --cached -f kernel/linux
+          git rm --cached -r -f kernel/linux
           if [ -f .gitmodules ]; then git rm -f .gitmodules; fi
           git add -f kernel/linux
           git add xtask/src/main.rs Cargo.lock
