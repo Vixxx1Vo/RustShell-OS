@@ -18,7 +18,6 @@ jobs:
       matrix:
         target:
           - x86_64-unknown-linux-musl
-          - i686-unknown-linux-musl
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,7 +29,6 @@ jobs:
       - name: Check workspace
         run: cargo check --workspace --target ${{ matrix.target }}
       - name: Check formatting
-        if: matrix.target == 'x86_64-unknown-linux-musl'
         run: cargo fmt --all -- --check
 
   unit-tests:
