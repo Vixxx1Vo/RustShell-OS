@@ -65,7 +65,9 @@ fn prepare_system() -> io::Result<()> {
 
 
 fn load_module_for_alias(alias: &str) {
-    if alias.is_empty() || alias.contains('\0') { return; }
+    if alias.is_empty() || alias.contains('\0') {
+        return;
+    }
     // modprobe resolves modules.alias/modules.dep and loads dependencies.
     match Command::new("modprobe").arg("--").arg(alias).status() {
         Ok(status) if status.success() => eprintln!("rustshell-init: driver loaded for {alias}"),
@@ -77,7 +79,10 @@ fn load_module_for_alias(alias: &str) {
 fn scan_device_bus(path: &str) {
     let entries = match std::fs::read_dir(path) {
         Ok(entries) => entries,
-        Err(error) => { eprintln!("rustshell-init: cannot scan {path}: {error}"); return; }
+        Err(error) => {
+            eprintln!("rustshell-init: cannot scan {path}: {error}");
+            return;
+        }
     };
     for entry in entries.flatten() {
         if let Ok(alias) = std::fs::read_to_string(entry.path().join("modalias")) {
@@ -100,17 +105,28 @@ fn initialize_hardware() {
 }
 
 fn configure_network() {
-    let _ = Command::new("ip").args(["link", "set", "lo", "up"]).status();
+    let _ = Command::new("ip")
+        .args(["link", "set", "lo", "up"])
+        .status();
     let entries = match std::fs::read_dir("/sys/class/net") {
         Ok(entries) => entries,
-        Err(error) => { eprintln!("rustshell-init: cannot enumerate network interfaces: {error}"); return; }
+        Err(error) => {
+            eprintln!("rustshell-init: cannot enumerate network interfaces: {error}");
+            return;
+        }
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name == "lo" || name.is_empty() { continue; }
-        let _ = Command::new("ip").args(["link", "set", "dev", &name, "up"]).status();
-        let _ = Command::new("udhcpc").args(["-i", &name, "-n", "-q"]).status();
+        if name == "lo" || name.is_empty() {
+            continue;
+        }
+        let _ = Command::new("ip")
+            .args(["link", "set", "dev", &name, "up"])
+            .status();
+        let _ = Command::new("udhcpc")
+            .args(["-i", &name, "-n", "-q"])
+            .status();
     }
 }
 
@@ -197,9 +213,11 @@ fn listen_for_uevents() {
 
         eprintln!("rustshell-init: uevent action={action} devpath={device}");
         if action == "add" {
-            if let Some(alias) = buffer[..count as usize].split(|byte| *byte == 0)
+            if let Some(alias) = buffer[..count as usize]
+                .split(|byte| *byte == 0)
                 .filter_map(|field| std::str::from_utf8(field).ok())
-                .find_map(|field| field.strip_prefix("MODALIAS=")) {
+                .find_map(|field| field.strip_prefix("MODALIAS="))
+            {
                 load_module_for_alias(alias);
                 configure_network();
             }
