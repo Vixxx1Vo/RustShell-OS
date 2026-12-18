@@ -254,8 +254,8 @@ fn ensure_directory(path: &Path) -> Result<(), String> {
 const DEFAULT_KERNEL_VERSION: &str = "7.3.9";
 
 fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
-    let version = env::var("RUSTSHELL_KERNEL_VERSION")
-        .unwrap_or_else(|_| DEFAULT_KERNEL_VERSION.to_owned());
+    let version =
+        env::var("RUSTSHELL_KERNEL_VERSION").unwrap_or_else(|_| DEFAULT_KERNEL_VERSION.to_owned());
     if version.is_empty()
         || !version
             .chars()
@@ -270,9 +270,8 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     let source = kernel_root.join(format!("linux-{version}"));
     let build = kernel_root.join(format!("build-{version}-{}", arch.as_str()));
     let major = version.split('.').next().unwrap_or("7");
-    let source_url = format!(
-        "https://cdn.kernel.org/pub/linux/kernel/v{major}.x/linux-{version}.tar.xz"
-    );
+    let source_url =
+        format!("https://cdn.kernel.org/pub/linux/kernel/v{major}.x/linux-{version}.tar.xz");
 
     if !archive.is_file() {
         let status = Command::new("curl")
@@ -295,7 +294,9 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
             .status()
             .map_err(|error| format!("cannot start tar to extract Linux source: {error}"))?;
         if !status.success() {
-            return Err(format!("upstream Linux source extraction failed with {status}"));
+            return Err(format!(
+                "upstream Linux source extraction failed with {status}"
+            ));
         }
     }
 
@@ -364,7 +365,10 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
     }
     fs::write(&config_path, config)
         .map_err(|error| format!("cannot write required kernel options: {error}"))?;
-    make(&[OsStr::new("olddefconfig")], "upstream kernel olddefconfig")?;
+    make(
+        &[OsStr::new("olddefconfig")],
+        "upstream kernel olddefconfig",
+    )?;
 
     let jobs = std::thread::available_parallelism()
         .map(usize::from)
@@ -382,15 +386,14 @@ fn build_upstream_kernel(arch: ImageArch) -> Result<PathBuf, String> {
             image.display()
         ));
     }
-    println!("Built upstream Linux {version} ({}) from kernel.org", arch.as_str());
+    println!(
+        "Built upstream Linux {version} ({}) from kernel.org",
+        arch.as_str()
+    );
     Ok(image)
 }
 
-fn build_image(
-    arch: ImageArch,
-    alpine_archive: &Path,
-    output_iso: &Path,
-) -> Result<(), String> {
+fn build_image(arch: ImageArch, alpine_archive: &Path, output_iso: &Path) -> Result<(), String> {
     if !alpine_archive.is_file() {
         return Err(format!(
             "Alpine minirootfs archive not found: {}",
@@ -611,9 +614,7 @@ fn print_help() {
     println!("  cargo xtask check");
     println!("  cargo xtask test");
     println!("  cargo xtask fmt");
-    println!(
-        "  cargo xtask image <x86|x86_64> <alpine-minirootfs.tar.gz> [output.iso]"
-    );
+    println!("  cargo xtask image <x86|x86_64> <alpine-minirootfs.tar.gz> [output.iso]");
     println!("  cargo xtask qemu <x86|x86_64> <image.iso>");
     println!("  cargo xtask smoke <x86|x86_64> <image.iso>");
     println!();
