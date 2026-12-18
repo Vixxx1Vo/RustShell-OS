@@ -1,7 +1,7 @@
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -85,19 +85,21 @@ fn copy_binary(target: &str, crate_name: &str, destination: &Path) -> Result<(),
     Ok(())
 }
 
-fn collect_paths(root: &Path, current: &Path, output: &mut Vec<PathBuf>) -> io::Result<()> {
+fn collect_paths(current: &Path, rootfs_dev: &Path, output: &mut Vec<PathBuf>) -> io::Result<()> {
     let mut children = fs::read_dir(current)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<Result<Vec<_>, _>>()?;
     children.sort();
     for child in children {
+        if child == rootfs_dev || child.starts_with(rootfs_dev) {
+            continue;
+        }
         output.push(child.clone());
         let metadata = fs::symlink_metadata(&child)?;
         if metadata.is_dir() && !metadata.file_type().is_symlink() {
-            collect_paths(root, &child, output)?;
+            collect_paths(&child, rootfs_dev, output)?;
         }
     }
-    let _ = root;
     Ok(())
 }
 
@@ -149,7 +151,7 @@ fn write_tree_entry(root: &Path, path: &Path, output: &mut File, inode: u32) -> 
     let relative = path.strip_prefix(root).unwrap_or(path);
     let name = relative.as_os_str().as_bytes();
     let mut data = Vec::new();
-    let mut mode = metadata.mode();
+    let mode = metadata.mode();
     let mut links = 1;
 
     if metadata.file_type().is_symlink() {
@@ -180,7 +182,7 @@ fn write_tree_entry(root: &Path, path: &Path, output: &mut File, inode: u32) -> 
 
 fn write_initramfs(root: &Path, destination: &Path) -> Result<(), String> {
     let mut paths = Vec::new();
-    collect_paths(root, root, &mut paths).map_err(|e| format!("cannot walk rootfs: {e}"))?;
+    collect_paths(root, &root.join("dev"), &mut paths).map_err(|e| format!("cannot walk rootfs: {e}"))?;
     let mut output = File::create(destination)
         .map_err(|e| format!("cannot create {}: {e}", destination.display()))?;
 
@@ -210,20 +212,18 @@ fn write_initramfs(root: &Path, destination: &Path) -> Result<(), String> {
         ("dev/tty", 0o020666, 5, 0),
     ];
     for (index, (name, mode, major, minor)) in devices.iter().enumerate() {
-        if !root.join(name).exists() {
-            write_newc_entry(
-                &mut output,
-                name.as_bytes(),
-                *mode,
-                paths.len() as u32 + index as u32 + 2,
-                1,
-                0,
-                &[],
-                *major,
-                *minor,
-            )
-            .map_err(|e| e.to_string())?;
-        }
+        write_newc_entry(
+            &mut output,
+            name.as_bytes(),
+            *mode,
+            paths.len() as u32 + index as u32 + 2,
+            1,
+            0,
+            &[],
+            *major,
+            *minor,
+        )
+        .map_err(|e| e.to_string())?;
     }
 
     write_newc_entry(
@@ -379,49 +379,66 @@ fn print_help() {
     println!("No shell scripts or Makefiles are used by the build system.");
 }
 
-fn main() -> ExitCode {
+fn execute() -> Result<(), String> {
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "help".to_owned());
 
-    let result = match command.as_str() {
-        "check" if args.next().is_none() => run_cargo(&["check", "--workspace"], "workspace check"),
-        "test" if args.next().is_none() => run_cargo(&["test", "--workspace"], "workspace tests"),
-        "fmt" if args.next().is_none() => run_cargo(&["fmt", "--all", "--", "--check"], "format check"),
-        "image" => {
-            let arch = args.next();
-            let archive = args.next();
-            let kernel = args.next();
-            let output = args.next();
-            if args.next().is_some() || arch.is_none() || archive.is_none() || kernel.is_none() {
-                Err("usage: cargo xtask image <x86|x86_64> <alpine-minirootfs.tar.gz> <linux-kernel> [output.iso]".to_owned())
-            } else {
-                let arch = ImageArch::parse(arch.as_deref().unwrap_or_default())?;
-                let archive = PathBuf::from(archive.unwrap());
-                let kernel = PathBuf::from(kernel.unwrap());
-                let output = output.map(PathBuf::from).unwrap_or_else(|| {
-                    PathBuf::from("target").join(format!("rustshell-{}.iso", arch.as_str()))
-                });
-                build_image(arch, &archive, &kernel, &output)
+    match command.as_str() {
+        "check" => {
+            if args.next().is_some() {
+                return Err("cargo xtask check accepts no extra arguments".to_owned());
             }
+            run_cargo(&["check", "--workspace"], "workspace check")
+        }
+        "test" => {
+            if args.next().is_some() {
+                return Err("cargo xtask test accepts no extra arguments".to_owned());
+            }
+            run_cargo(&["test", "--workspace"], "workspace tests")
+        }
+        "fmt" => {
+            if args.next().is_some() {
+                return Err("cargo xtask fmt accepts no extra arguments".to_owned());
+            }
+            run_cargo(&["fmt", "--all", "--", "--check"], "format check")
+        }
+        "image" => {
+            let arch = args.next().ok_or_else(|| "missing image architecture".to_owned())?;
+            let archive = args.next().ok_or_else(|| "missing Alpine minirootfs archive".to_owned())?;
+            let kernel = args.next().ok_or_else(|| "missing Linux kernel path".to_owned())?;
+            let output = args.next();
+            if args.next().is_some() {
+                return Err("too many arguments for image command".to_owned());
+            }
+            let arch = ImageArch::parse(&arch)?;
+            let archive = PathBuf::from(archive);
+            let kernel = PathBuf::from(kernel);
+            let output = output.map(PathBuf::from).unwrap_or_else(|| {
+                PathBuf::from("target").join(format!("rustshell-{}.iso", arch.as_str()))
+            });
+            build_image(arch, &archive, &kernel, &output)
         }
         "qemu" => {
-            let arch = args.next();
-            let iso = args.next();
-            if args.next().is_some() || arch.is_none() || iso.is_none() {
-                Err("usage: cargo xtask qemu <x86|x86_64> <image.iso>".to_owned())
-            } else {
-                let arch = ImageArch::parse(arch.as_deref().unwrap_or_default())?;
-                run_qemu(arch, &PathBuf::from(iso.unwrap()))
+            let arch = args.next().ok_or_else(|| "missing QEMU architecture".to_owned())?;
+            let iso = args.next().ok_or_else(|| "missing ISO path".to_owned())?;
+            if args.next().is_some() {
+                return Err("too many arguments for qemu command".to_owned());
             }
+            run_qemu(ImageArch::parse(&arch)?, &PathBuf::from(iso))
         }
-        "help" | "--help" | "-h" if args.next().is_none() => {
+        "help" | "--help" | "-h" => {
+            if args.next().is_some() {
+                return Err("help accepts no extra arguments".to_owned());
+            }
             print_help();
             Ok(())
         }
-        other => Err(format!("unknown command or unexpected arguments: {other}")),
-    };
+        other => Err(format!("unknown command: {other}")),
+    }
+}
 
-    match result {
+fn main() -> ExitCode {
+    match execute() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("xtask: {error}");
