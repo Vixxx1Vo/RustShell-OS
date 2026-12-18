@@ -113,7 +113,8 @@ fn configure_network() {
         let _ = Command::new("udhcpc").args(["-i", &name, "-n", "-q"]).status();
     }
 }
-\nfn start_uevent_listener() {
+
+fn start_uevent_listener() {
     if let Err(error) = thread::Builder::new()
         .name("uevent-listener".to_owned())
         .spawn(listen_for_uevents)
@@ -272,7 +273,9 @@ fn main() {
         }
     }
 
-    initialize_hardware();\n    configure_network();\n    start_uevent_listener();
+    initialize_hardware();
+    configure_network();
+    start_uevent_listener();
 
     match choose_shell() {
         Some(path) => supervise_shell(path),
